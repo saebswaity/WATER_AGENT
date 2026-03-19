@@ -20,8 +20,8 @@ behavior:
   failure_window_minutes: 10
 
 healing:
-  llm_provider: "openai"
-  llm_model: "gpt-4o"
+  llm_provider: "openrouter"
+  llm_model: "google/gemini-3-flash-preview"
   max_lab_attempts: 3
   approval_mode: "manual"
   slack_webhook_url: null

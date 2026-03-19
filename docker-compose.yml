@@ -1,0 +1,23 @@
+services:
+  cell:
+    build: .
+    ports:
+      - "8000:8000"
+    volumes:
+      - workspace:/app/workspace    # Cell's work persists here
+      - db:/app/db                  # Memory persists here
+    environment:
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
+    # Security: entire filesystem read-only except volumes
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: unless-stopped
+
+volumes:
+  workspace:
+  db:

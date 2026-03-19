@@ -11,12 +11,12 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, FileResponse, JSONResponse
 
 from kernel import memory, agent
+from kernel.tools import init_workspace_git, WORKSPACE, CELL_ROOT
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(message)s")
 logger = logging.getLogger("water")
 
-CELL_ROOT = Path(__file__).resolve().parent.parent
-WORKSPACE = CELL_ROOT / "workspace"
+# CELL_ROOT and WORKSPACE imported from kernel.tools
 
 app = FastAPI(title="Water Container", version="0.1.0")
 
@@ -24,6 +24,7 @@ app = FastAPI(title="Water Container", version="0.1.0")
 @app.on_event("startup")
 async def startup():
     memory.init()
+    init_workspace_git()
     logger.info("Cell alive.")
 
 

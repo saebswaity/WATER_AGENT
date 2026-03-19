@@ -1,0 +1,44 @@
+type: object
+required:
+  - source
+  - source_invoice_id
+  - total_cents
+  - currency
+  - line_items
+  - processed_at
+properties:
+  source:
+    type: string
+  source_invoice_id:
+    type: string
+  total_cents:
+    type: integer
+  currency:
+    type: string
+  issue_date:
+    type: ["string", "null"]
+  due_date:
+    type: ["string", "null"]
+  line_items:
+    type: array
+    items:
+      type: object
+      required:
+        - description
+        - quantity
+        - unit_price_cents
+        - total_cents
+      properties:
+        description:
+          type: string
+        quantity:
+          type: number
+        unit_price_cents:
+          type: integer
+        total_cents:
+          type: integer
+  processed_at:
+    type: string
+    format: date-time
+  raw_payload:
+    type: object

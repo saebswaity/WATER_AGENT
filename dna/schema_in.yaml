@@ -1,0 +1,40 @@
+type: object
+required:
+  - invoice_id
+  - vendor_name
+  - amount
+  - currency
+  - line_items
+properties:
+  invoice_id:
+    type: string
+  vendor_name:
+    type: string
+  amount:
+    type: number
+  currency:
+    type: string
+    enum: ["USD", "EUR", "GBP", "ILS"]
+  issue_date:
+    type: string
+    format: date
+  due_date:
+    type: string
+    format: date
+  line_items:
+    type: array
+    items:
+      type: object
+      required:
+        - description
+        - quantity
+        - unit_price
+      properties:
+        description:
+          type: string
+        quantity:
+          type: number
+        unit_price:
+          type: number
+  metadata:
+    type: object

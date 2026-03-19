@@ -1,130 +1,74 @@
-# Water Container — Self-Healing Webhook MVP
+# Water Container — A Living Cell
 
 ## What This Is
 
-Water Container is a new kind of web primitive — a sandboxed, self-modifying, LLM-powered environment that serves both humans and AI agents. Think of it as a biological cell for the web: it has DNA (config), a nucleus (LLM), a lab (experimentation sandbox), and it can heal itself when things break.
+Water Container is a self-modifying, LLM-powered environment that lives inside a container. It starts as "water" — shapeless — and becomes whatever you tell it to be. It can build web pages, create tools, run code, search the internet, and modify itself.
 
-The MVP is a **self-healing webhook** that sits between a vendor's API and an internal system. When the vendor changes their payload format, the cell detects the failure, asks an LLM to write a fix, validates it against golden tests, and promotes the fix to production after human approval.
+Think of it as **Claude Code as a deployed service** — an agent with tools (read, write, run, search, web) that can also create NEW tools at runtime. You talk to it through a CMD-style terminal in the browser.
 
-Full concept spec: `x.md`
+The biological cell metaphor: DNA (cell.yaml), nucleus (LLM), cytoplasm (workspace), membrane (container boundary).
 
-## Architecture
+## Architecture (v2 — Clean Rebuild)
 
 ```
 cellthing/
-├── dna/                    # Cell DNA — identity, schemas, transform code
-│   ├── cell.yaml           # Core config: identity, capabilities, behavior, healing
-│   ├── schema_in.yaml      # Input contract (JSON Schema as YAML)
-│   ├── schema_out.yaml     # Output contract (JSON Schema as YAML)
-│   └── transforms/
-│       └── default.py      # The hardened transform (Mode 2, no LLM needed)
-│
-├── kernel/                 # Immutable core — never modified by LLM
-│   ├── router.py           # Deterministic request router (the core engine)
-│   ├── healing.py          # Healing cycle orchestrator (trigger→experiment→validate→approve→commit)
-│   ├── lab.py              # Git branch-based experimentation
-│   ├── golden.py           # Golden test regression system (hard gate)
-│   ├── validator.py        # JSON Schema validation
-│   ├── dlq.py              # Dead letter queue (SQLite)
-│   ├── anomaly.py          # Statistical anomaly detection (Z-score, Layer A)
-│   ├── fingerprint.py      # Payload structure drift detection (Layer C)
-│   ├── config.py           # DNA loader
-│   └── db.py               # SQLite init and connection management
-│
-├── api/                    # FastAPI application
-│   ├── app.py              # App factory, lifespan, healing background monitor
-│   ├── routes_webhook.py   # POST /webhook (the product)
-│   ├── routes_admin.py     # Admin: status, DLQ, healing, golden tests, git history
-│   └── routes_agent.py     # Agent interface: capability discovery + invoke
-│
-├── golden/tests/           # Golden test fixtures (JSON, grow with each heal)
-├── scripts/
-│   ├── init_cell.py        # Initialize cell (DBs, verify DNA, run golden tests)
-│   └── simulate_vendor.py  # Send test payloads (good, breaking, anomalous)
-│
-├── .env                    # API keys (gitignored)
-├── .env.example            # Template for .env
-├── Dockerfile              # Single container deployment
-└── pyproject.toml          # Python deps
+├── cell.yaml              ← Identity: name, version, purpose, LLM config
+├── kernel/                ← THE ENGINE (4 files, ~550 lines total)
+│   ├── agent.py           ← The one loop: message → LLM + tools → response
+│   ├── tools.py           ← 5 core tools: read, write, run, search, web
+│   ├── memory.py          ← SQLite: conversations, tool log, key-value state
+│   └── server.py          ← FastAPI: terminal UI, /chat, /p/* page serving
+├── workspace/             ← The cell's sandbox (everything it creates)
+│   ├── pages/             ← HTML/JS/CSS served at /p/<filename>
+│   └── tools/             ← Custom tools: .json (schema) + .py (handler)
+├── db/                    ← SQLite (gitignored, runtime)
+├── .env                   ← OPENROUTER_API_KEY (gitignored)
+└── .git/
 ```
 
-## Key Concepts
+## Tech Stack (Minimal, zero LLM frameworks)
 
-- **DNA** (`dna/cell.yaml`): The cell's identity and behavior config. Read-only by default. Only the Lab→DNA promotion cycle can modify it.
-- **Router** (`kernel/router.py`): Deterministic pipeline: authenticate → log → fingerprint → match capability → transform (subprocess) → validate output → anomaly check → forward. No LLM.
-- **Lab** (`kernel/lab.py`): Git branch-based sandbox. Experiments happen on `lab/heal-*` branches, get merged to main on approval.
-- **Healing Cycle** (`kernel/healing.py`): triggered → experimenting → validating → pending_approval → committed/rejected/failed. Uses LLM (via litellm + OpenRouter) to propose fixes.
-- **Golden Tests** (`golden/tests/`): Regression safety net. Any mutation must pass ALL golden tests. Suite grows automatically with each successful heal.
-- **DLQ** (`kernel/dlq.py`): Failed payloads are preserved. After healing commits, DLQ is drained automatically.
-- **Modes**: Water (LLM-driven, 1%) → Cooling (deterministic router, 99%) → Ice (compiled, future).
+- **Python 3.12**, **FastAPI + Uvicorn**, **httpx** (raw LLM calls), **SQLite**, **pyyaml**, **python-dotenv**
+- LLM: OpenRouter → Google Gemini 3 Flash Preview (raw HTTP, no SDK)
+- **5 total dependencies**
 
-## Tech Stack
+## The One Loop (kernel/agent.py)
 
-- Python 3.12, FastAPI, SQLite (WAL mode), GitPython
-- LLM: OpenRouter + Google Gemini 3 Flash Preview (via litellm)
-- Schemas: JSON Schema stored as YAML
-- Transform isolation: subprocess execution
+```
+message → system prompt + history + tools
+        → POST to OpenRouter (raw httpx)
+        → tool_calls? → execute → append results → loop
+        → text response? → save to memory → return
+```
+
+## Core Tools (immutable)
+
+| Tool | What it does |
+|---|---|
+| `read(path)` | Read file or list directory |
+| `write(path, content)` | Create/overwrite file |
+| `run(command)` | Shell command (30s timeout) |
+| `search(pattern)` | Glob or content search |
+| `web(url)` | Fetch URL from internet |
+
+## Custom Tools
+
+Cell creates tools by writing `workspace/tools/<name>.json` + `.py`. Auto-loaded, available to LLM.
 
 ## How to Run
 
 ```bash
-python scripts/init_cell.py          # Initialize DBs + verify golden tests
-uvicorn api.app:app --reload         # Start server (port 8000)
-python scripts/simulate_vendor.py    # Send test payloads
+uvicorn kernel.server:app --reload --port 8000
 ```
 
-## API Endpoints
+## Known Issues / TODO
 
-| Endpoint | Method | Purpose |
-|---|---|---|
-| `/` | GET | Dashboard (HTML) |
-| `/webhook` | POST | Receive vendor payloads |
-| `/admin/status` | GET | Cell health + stats |
-| `/admin/dlq` | GET | Dead letter queue |
-| `/admin/dlq/{id}/retry` | POST | Retry a DLQ entry |
-| `/admin/healing` | GET | List healing cycles |
-| `/admin/healing/{id}/approve` | POST | Approve pending heal |
-| `/admin/healing/{id}/reject` | POST | Reject pending heal |
-| `/admin/run-golden-tests` | POST | Run regression tests |
-| `/admin/history` | GET | Git DNA history |
-| `/agent/capabilities` | GET | Agent discovery (MCP-lite) |
-| `/agent/invoke/{name}` | POST | Agent invocation |
-| `/docs` | GET | OpenAPI docs |
+- **Isolation**: Cell can write to kernel/ — in Docker, kernel must be read-only volume
+- **Web search**: `web` tool only fetches URLs, needs proper search API
+- **Streaming**: Responses arrive all at once, should stream
+- **Error handling**: Server 500s show as raw JSON errors in UI
 
-## Environment Variables
+## History
 
-- `OPENROUTER_API_KEY` — required for healing (LLM calls)
-- `WEBHOOK_API_KEY` — optional, for authenticating incoming webhooks
-- `INTERNAL_API_KEY` — optional, for forwarding auth header
-
-## Current Status (March 2026)
-
-- [x] Project scaffolding + DNA schema
-- [x] Deterministic router with full pipeline
-- [x] Schema validation (in + out)
-- [x] Golden test system (2 tests passing)
-- [x] Dead letter queue
-- [x] Fingerprint drift detection
-- [x] Statistical anomaly detection
-- [x] Healing cycle orchestrator (LLM-powered via OpenRouter)
-- [x] Lab system (git branch experimentation)
-- [x] Admin API (status, DLQ, healing, history)
-- [x] Agent API (capability discovery + invoke)
-- [x] Dashboard UI (HTML at /)
-- [x] Vendor simulator script
-- [x] .env support for API keys
-- [ ] End-to-end healing test with live LLM
-- [ ] DLQ auto-drain after successful heal
-- [ ] Slack approval integration
-- [ ] Terminal UI (Rich dashboard)
-- [ ] Docker compose for dev
-- [ ] Comprehensive pytest suite
-- [ ] Forwarding to real internal system
-
-## Dev Notes
-
-- The cell IS a git repo — `cellthing/` has its own `.git`
-- Transform runs as subprocess for isolation (stdin JSON → stdout JSON)
-- Healing monitor runs as FastAPI background task, checks for `db/healing_needed` flag every 5s
-- Only one lab branch at a time (concurrent heals queue)
-- `.env` is loaded via python-dotenv at app startup
+- **v1**: Self-healing webhook. 26 files. Proved concept (LLM healed broken transform via git branches). Too rigid.
+- **v2 (current)**: Ground-up rebuild. 4 kernel files. One agent loop. General purpose. Cell builds its own tools and pages.

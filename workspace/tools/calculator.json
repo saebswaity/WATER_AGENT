@@ -1,0 +1,14 @@
+{
+  "name": "calculator",
+  "description": "Evaluates mathematical expressions.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "expression": {
+        "type": "string",
+        "description": "The math expression to solve (e.g., '2 + 2 * 5')"
+      }
+    },
+    "required": ["expression"]
+  }
+}

@@ -2,73 +2,81 @@
 
 ## What This Is
 
-Water Container is a self-modifying, LLM-powered environment that lives inside a container. It starts as "water" — shapeless — and becomes whatever you tell it to be. It can build web pages, create tools, run code, search the internet, and modify itself.
+Water Container is a self-modifying, LLM-powered environment that lives inside a container. It starts as "water" — shapeless — and becomes whatever you tell it to be. It can build web pages, create tools, run code, search the internet, modify its own UI, and run its own backend server.
 
-Think of it as **Claude Code as a deployed service** — an agent with tools (read, write, run, search, web) that can also create NEW tools at runtime. You talk to it through a CMD-style terminal in the browser.
+Think of it as **Claude Code as a deployed service** — an agent with tools that can also create NEW tools at runtime, modify its own face, and build custom APIs.
 
 The biological cell metaphor: DNA (cell.yaml), nucleus (LLM), cytoplasm (workspace), membrane (container boundary).
 
-## Architecture (v2 — Clean Rebuild)
+## Architecture (v0.2 — Three-Layer Cell)
 
 ```
 cellthing/
 ├── cell.yaml              ← Identity: name, version, purpose, LLM config
-├── kernel/                ← THE ENGINE (4 files, ~550 lines total)
-│   ├── agent.py           ← The one loop: message → LLM + tools → response
-│   ├── tools.py           ← 5 core tools: read, write, run, search, web
-│   ├── memory.py          ← SQLite: conversations, tool log, key-value state
-│   └── server.py          ← FastAPI: terminal UI, /chat, /p/* page serving
-├── workspace/             ← The cell's sandbox (everything it creates)
-│   ├── pages/             ← HTML/JS/CSS served at /p/<filename>
-│   └── tools/             ← Custom tools: .json (schema) + .py (handler)
+├── kernel/                ← THE ENGINE (4 files, immutable, NEVER grows)
+│   ├── server.py          ← 7 endpoints: /, /chat, /stream, /upload, /p/*, /conversations, /x/*
+│   ├── agent.py           ← The one loop + SSE streaming variant
+│   ├── tools.py           ← 6 core tools: read, write, run, search, web_search, web_fetch
+│   └── memory.py          ← SQLite: conversations, tool log, key-value state
+├── workspace/             ← The cell's world (everything it creates)
+│   ├── ui/                ← Chat interface (served at /)
+│   ├── pages/             ← Static pages (served at /p/*)
+│   ├── tools/             ← Custom LLM tools (.json + .py)
+│   ├── sidecar/           ← Cell's own backend server (proxied at /x/*)
+│   ├── uploads/           ← Files from browser (POST /upload)
+│   └── data/              ← Anything else
 ├── db/                    ← SQLite (gitignored, runtime)
 ├── .env                   ← OPENROUTER_API_KEY (gitignored)
 └── .git/
 ```
 
-## Tech Stack (Minimal, zero LLM frameworks)
+## Kernel Endpoints (7, FINAL — this list never grows)
 
-- **Python 3.12**, **FastAPI + Uvicorn**, **httpx** (raw LLM calls), **SQLite**, **pyyaml**, **python-dotenv**
+| Endpoint | Purpose |
+|----------|---------|
+| `GET /` | Serve workspace/ui/index.html (fallback: bare safe mode) |
+| `POST /chat` | Agent loop → JSON response |
+| `GET /stream` | Agent loop → SSE streaming |
+| `POST /upload` | Save file to workspace/uploads/ |
+| `GET /p/*` | Static file serving from workspace/pages/ |
+| `GET /conversations` | List conversations |
+| `ANY /x/*` | Reverse proxy to cell sidecar (port 8001) |
+
+## Tech Stack
+
+- **Python 3.12**, **Node.js** (for React/Vite), **FastAPI + Uvicorn**, **httpx**, **SQLite**, **pyyaml**, **python-dotenv**, **python-multipart**
 - LLM: OpenRouter → Google Gemini 3 Flash Preview (raw HTTP, no SDK)
-- **5 total dependencies**
+- **7 total dependencies**
 
-## The One Loop (kernel/agent.py)
+## The Three Layers
 
-```
-message → system prompt + history + tools
-        → POST to OpenRouter (raw httpx)
-        → tool_calls? → execute → append results → loop
-        → text response? → save to memory → return
-```
+**Layer 1: Kernel** — immutable infrastructure. Routes, agent loop, core tools, memory.
+**Layer 2: Sidecar** — cell-authored backend. The cell writes workspace/sidecar/main.py, kernel auto-starts it and proxies /x/* to port 8001.
+**Layer 3: Workspace** — the cell's world. UI, pages, tools, uploads, data.
 
 ## Core Tools (immutable)
 
 | Tool | What it does |
 |---|---|
 | `read(path)` | Read file or list directory |
-| `write(path, content)` | Create/overwrite file |
+| `write(path, content)` | Create/overwrite file (workspace/ only) |
 | `run(command)` | Shell command (30s timeout) |
 | `search(pattern)` | Glob or content search |
-| `web(url)` | Fetch URL from internet |
-
-## Custom Tools
-
-Cell creates tools by writing `workspace/tools/<name>.json` + `.py`. Auto-loaded, available to LLM.
+| `web_search(query)` | Search internet (DuckDuckGo) |
+| `web_fetch(url)` | Fetch a specific URL |
 
 ## How to Run
 
 ```bash
+# Local development
 uvicorn kernel.server:app --reload --port 8000
+
+# Docker (production)
+docker compose up --build
 ```
-
-## Known Issues / TODO
-
-- **Isolation**: Cell can write to kernel/ — in Docker, kernel must be read-only volume
-- **Web search**: `web` tool only fetches URLs, needs proper search API
-- **Streaming**: Responses arrive all at once, should stream
-- **Error handling**: Server 500s show as raw JSON errors in UI
 
 ## History
 
-- **v1**: Self-healing webhook. 26 files. Proved concept (LLM healed broken transform via git branches). Too rigid.
-- **v2 (current)**: Ground-up rebuild. 4 kernel files. One agent loop. General purpose. Cell builds its own tools and pages.
+- **v1**: Self-healing webhook. 26 files. Proved concept. Too rigid.
+- **v2**: Ground-up rebuild. 4 kernel files. One agent loop. General purpose.
+- **v0.2 (current)**: Three-layer architecture. Cell controls its UI, can build its own backend (sidecar), file upload, SSE streaming. Kernel is permanently complete.

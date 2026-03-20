@@ -1,7 +1,12 @@
-"""Core tools — the cell's hands. 6 immutable tools.
+"""Core tools — the cell's hands. 8 immutable tools.
 
-read       — read files (workspace + kernel readable, .env blocked)
-write      — create/edit files (workspace ONLY, auto git commit)
+Cell root = workspace/. The cell cannot see or access anything outside workspace/.
+All paths are relative to workspace/ (e.g. "pages/game.html" not "workspace/pages/game.html").
+
+read       — read files or list directories
+write      — create/overwrite files (auto git commit)
+edit       — find-and-replace in a file (auto git commit)
+append     — add to end of a file (auto git commit)
 run        — shell commands (cwd = workspace)
 search     — find files or content
 web_search — search internet (DuckDuckGo)
@@ -17,57 +22,39 @@ from urllib.parse import urlparse, parse_qs
 
 logger = logging.getLogger("water.tools")
 
-CELL_ROOT = Path(__file__).resolve().parent.parent
-WORKSPACE = CELL_ROOT / "workspace"
+# PROJECT_ROOT is where kernel/ lives — cell CANNOT access this
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
-# Files the cell must NEVER read
-BLOCKED_READS = {".env", ".env.local", ".env.production"}
-
-# Directories the cell can WRITE to (nothing else)
-WRITABLE_ROOTS = {WORKSPACE.resolve()}
+# WORKSPACE is the cell's entire world — all paths resolve relative to this
+WORKSPACE = PROJECT_ROOT / "workspace"
 
 
 def _resolve(path: str) -> Path:
-    """Resolve a relative path against cell root."""
-    return (CELL_ROOT / path).resolve()
+    """Resolve a relative path against WORKSPACE (the cell's root)."""
+    # Strip leading workspace/ if the LLM includes it (backward compat)
+    clean = path.strip()
+    if clean.startswith("workspace/"):
+        clean = clean[len("workspace/"):]
+    elif clean == "workspace":
+        clean = "."
+    return (WORKSPACE / clean).resolve()
 
 
-def _is_inside_cell(p: Path) -> bool:
-    """Check if path is inside the cell root."""
+def _is_inside_workspace(p: Path) -> bool:
+    """Check if path is inside workspace/."""
     try:
-        p.relative_to(CELL_ROOT.resolve())
+        p.relative_to(WORKSPACE.resolve())
         return True
     except ValueError:
         return False
 
 
-def _is_writable(p: Path) -> bool:
-    """Check if path is inside a writable directory."""
-    for root in WRITABLE_ROOTS:
-        try:
-            p.relative_to(root)
-            return True
-        except ValueError:
-            continue
-    return False
-
-
-def _is_blocked_read(p: Path) -> bool:
-    """Check if this file is blocked from reading."""
-    return p.name in BLOCKED_READS
-
-
 def _git_commit(message: str) -> None:
     """Auto-commit changes in workspace git repo."""
     try:
-        subprocess.run(
-            ["git", "add", "-A"],
-            cwd=str(WORKSPACE), capture_output=True, timeout=10,
-        )
-        subprocess.run(
-            ["git", "commit", "-m", message, "--allow-empty-message"],
-            cwd=str(WORKSPACE), capture_output=True, timeout=10,
-        )
+        subprocess.run(["git", "add", "-A"], cwd=str(WORKSPACE), capture_output=True, timeout=10)
+        subprocess.run(["git", "commit", "-m", message, "--allow-empty-message"],
+                       cwd=str(WORKSPACE), capture_output=True, timeout=10)
     except Exception as e:
         logger.warning(f"Git commit failed: {e}")
 
@@ -77,25 +64,21 @@ def init_workspace_git():
     git_dir = WORKSPACE / ".git"
     if not git_dir.exists():
         WORKSPACE.mkdir(parents=True, exist_ok=True)
-        (WORKSPACE / "pages").mkdir(exist_ok=True)
-        (WORKSPACE / "tools").mkdir(exist_ok=True)
+        for d in ("pages", "tools", "sidecar", "uploads", "data"):
+            (WORKSPACE / d).mkdir(exist_ok=True)
         subprocess.run(["git", "init"], cwd=str(WORKSPACE), capture_output=True)
-        subprocess.run(
-            ["git", "commit", "--allow-empty", "-m", "Cell born"],
-            cwd=str(WORKSPACE), capture_output=True,
-        )
+        subprocess.run(["git", "commit", "--allow-empty", "-m", "Cell born"],
+                       cwd=str(WORKSPACE), capture_output=True)
         logger.info("Workspace git initialized")
 
 
 # ── Core tools ───────────────────────────────────────────────
 
 def tool_read(path: str) -> str:
-    """Read a file or list a directory."""
+    """Read a file or list a directory. Cell can ONLY read inside workspace/."""
     p = _resolve(path)
-    if not _is_inside_cell(p):
-        return f"Error: access denied — {path} is outside the cell"
-    if _is_blocked_read(p):
-        return f"Error: access denied — {p.name} is a protected file"
+    if not _is_inside_workspace(p):
+        return f"Error: access denied — cannot read outside workspace"
     if not p.exists():
         return f"Error: {path} does not exist"
     if p.is_dir():
@@ -112,20 +95,124 @@ def tool_read(path: str) -> str:
 
 
 def tool_write(path: str, content: str) -> str:
-    """Write/create a file. ONLY in workspace/. Auto git commits."""
+    """Write/create a file inside workspace/. Auto git commits."""
     p = _resolve(path)
-    if not _is_inside_cell(p):
-        return f"Error: access denied — cannot write outside the cell"
-    if not _is_writable(p):
-        return f"Error: access denied — can only write to workspace/. Use path like 'workspace/pages/file.html'"
+    if not _is_inside_workspace(p):
+        return "Error: access denied — cannot write outside workspace"
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(content, encoding="utf-8")
 
-    # Auto git commit
     rel = p.relative_to(WORKSPACE)
     _git_commit(f"write: {rel}")
     logger.info(f"Wrote {rel} ({len(content)}b)")
-    return f"OK: wrote {path} ({len(content)} bytes)"
+    return f"OK: wrote {rel} ({len(content)} bytes)"
+
+
+def tool_edit(path: str, old_string: str, new_string: str) -> str:
+    """Find and replace a specific string in a file inside workspace/. Auto git commits."""
+    p = _resolve(path)
+    if not _is_inside_workspace(p):
+        return "Error: access denied — cannot edit outside workspace"
+    if not p.exists():
+        return f"Error: {path} does not exist"
+    if not p.is_file():
+        return f"Error: {path} is not a file"
+
+    content = p.read_text(encoding="utf-8", errors="replace")
+    count = content.count(old_string)
+    if count == 0:
+        return f"Error: old_string not found in {path}. Read the file first to get the exact text."
+    if count > 1:
+        return f"Error: old_string found {count} times in {path}. Provide more context to make it unique."
+
+    new_content = content.replace(old_string, new_string, 1)
+    p.write_text(new_content, encoding="utf-8")
+
+    rel = p.relative_to(WORKSPACE)
+    _git_commit(f"edit: {rel}")
+    logger.info(f"Edited {rel}")
+    return f"OK: edited {rel} (replaced {len(old_string)} chars with {len(new_string)} chars)"
+
+
+def tool_append(path: str, content: str) -> str:
+    """Append content to end of a file inside workspace/. Auto git commits."""
+    p = _resolve(path)
+    if not _is_inside_workspace(p):
+        return "Error: access denied — cannot append outside workspace"
+    p.parent.mkdir(parents=True, exist_ok=True)
+
+    with open(p, "a", encoding="utf-8") as f:
+        f.write(content)
+
+    rel = p.relative_to(WORKSPACE)
+    _git_commit(f"append: {rel}")
+    logger.info(f"Appended to {rel} ({len(content)}b)")
+    return f"OK: appended {len(content)} bytes to {rel}"
+
+
+MEMORY_DIR = WORKSPACE / "data" / "memory"
+
+
+def tool_remember(topic: str, fact: str) -> str:
+    """Save a fact to long-term memory under a topic. Memories persist across conversations."""
+    MEMORY_DIR.mkdir(parents=True, exist_ok=True)
+    safe_topic = topic.strip().lower().replace(" ", "_").replace("/", "_")
+    if not safe_topic:
+        return "Error: topic cannot be empty"
+    path = MEMORY_DIR / f"{safe_topic}.md"
+
+    import datetime
+    timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+    entry = f"\n- [{timestamp}] {fact.strip()}\n"
+
+    with open(path, "a", encoding="utf-8") as f:
+        if path.stat().st_size == 0 if path.exists() else True:
+            f.write(f"# {topic.strip()}\n")
+        f.write(entry)
+
+    _git_commit(f"remember: {safe_topic}")
+    logger.info(f"Remembered: {safe_topic} — {fact[:50]}")
+    return f"OK: saved to memory/{safe_topic}.md"
+
+
+def tool_recall(topic: str = "") -> str:
+    """Recall memories. If topic is given, read that topic. If empty, list all memory topics."""
+    MEMORY_DIR.mkdir(parents=True, exist_ok=True)
+
+    if not topic.strip():
+        # List all memory files
+        files = sorted(MEMORY_DIR.glob("*.md"))
+        if not files:
+            return "No memories saved yet. Use remember(topic, fact) to save something."
+        lines = ["Saved memory topics:"]
+        for f in files:
+            name = f.stem
+            size = f.stat().st_size
+            line_count = len(f.read_text(errors="replace").strip().split("\n"))
+            lines.append(f"  - {name} ({line_count} entries, {size}b)")
+        return "\n".join(lines)
+
+    # Read specific topic
+    safe_topic = topic.strip().lower().replace(" ", "_").replace("/", "_")
+    path = MEMORY_DIR / f"{safe_topic}.md"
+    if not path.exists():
+        return f"No memories found for topic '{topic}'. Available: " + ", ".join(
+            f.stem for f in sorted(MEMORY_DIR.glob("*.md"))
+        ) or "none"
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
+def tool_forget(topic: str) -> str:
+    """Delete all memories for a topic."""
+    MEMORY_DIR.mkdir(parents=True, exist_ok=True)
+    safe_topic = topic.strip().lower().replace(" ", "_").replace("/", "_")
+    path = MEMORY_DIR / f"{safe_topic}.md"
+    if not path.exists():
+        return f"No memories found for topic '{topic}'"
+    path.unlink()
+    _git_commit(f"forget: {safe_topic}")
+    logger.info(f"Forgot: {safe_topic}")
+    return f"OK: deleted memory/{safe_topic}.md"
 
 
 def tool_run(command: str) -> str:
@@ -149,17 +236,21 @@ def tool_run(command: str) -> str:
         return f"Error: {e}"
 
 
-def tool_search(pattern: str, path: str = "workspace") -> str:
+def tool_search(pattern: str, path: str = ".") -> str:
     """Search filenames (glob: *.py) or file contents (plain text)."""
-    p = _resolve(path)
-    if not _is_inside_cell(p):
-        return "Error: search path outside cell"
+    # Strip workspace/ prefix for backward compat
+    clean = path.strip()
+    if clean.startswith("workspace"):
+        clean = clean.replace("workspace", ".", 1)
+    p = _resolve(clean)
+    if not _is_inside_workspace(p):
+        return "Error: search path outside workspace"
     results = []
     if "*" in pattern or "?" in pattern:
         for m in sorted(p.rglob(pattern)):
             if "__pycache__" in str(m) or ".git" in str(m):
                 continue
-            results.append(str(m.relative_to(CELL_ROOT)))
+            results.append(str(m.relative_to(WORKSPACE)))
     else:
         exts = {".py", ".yaml", ".json", ".html", ".js", ".css", ".md", ".txt", ".sh"}
         for f in sorted(p.rglob("*")):
@@ -170,26 +261,66 @@ def tool_search(pattern: str, path: str = "workspace") -> str:
             try:
                 for i, line in enumerate(f.read_text(errors="replace").split("\n"), 1):
                     if pattern.lower() in line.lower():
-                        results.append(f"{f.relative_to(CELL_ROOT)}:{i}: {line.strip()}")
+                        results.append(f"{f.relative_to(WORKSPACE)}:{i}: {line.strip()}")
             except Exception:
                 pass
     return "\n".join(results[:50]) or "No matches"
 
 
 def tool_web_search(query: str, max_results: int = 5) -> str:
-    """Search the internet via DuckDuckGo."""
+    """Search the internet. Tries Tavily first (if key set), falls back to DuckDuckGo."""
+    import datetime
+    import os
+
+    today = datetime.date.today().isoformat()
+    year = datetime.date.today().year
+    date_hint = f" (as of {today})"
+
+    # Try Tavily first (best quality, built for LLM agents)
+    tavily_key = os.environ.get("TAVILY_API_KEY", "")
+    if tavily_key:
+        try:
+            from tavily import TavilyClient
+            client = TavilyClient(api_key=tavily_key)
+            response = client.search(
+                query=query,
+                search_depth="basic",
+                max_results=max_results,
+                include_answer=True,
+                time_range="month",
+            )
+            lines = [f"Search results for: {query}{date_hint}\n"]
+            if response.get("answer"):
+                lines.append(f"AI Summary: {response['answer']}\n")
+            for i, r in enumerate(response.get("results", []), 1):
+                lines.append(f"[{i}] {r.get('title', '')}")
+                lines.append(f"    URL: {r.get('url', '')}")
+                lines.append(f"    {r.get('content', '')}")
+                lines.append("")
+            lines.append("IMPORTANT: Present these ACTUAL search results. Do NOT substitute with training data.")
+            return "\n".join(lines).strip()
+        except Exception as e:
+            logger.warning(f"Tavily failed: {e}, falling back to DuckDuckGo")
+
+    # Fallback: DuckDuckGo with date-augmented query
     try:
         from ddgs import DDGS
-        results = DDGS().text(query, max_results=max_results)
+        # Add year to bias toward recent results
+        augmented = f"{query} {year}"
+        results = DDGS().text(augmented, max_results=max_results)
+        if not results:
+            results = DDGS().text(query, max_results=max_results)
         if not results:
             return "No search results found for: " + query
-        lines = [f"Search results for: {query}\n"]
+
+        lines = [f"Search results for: {query}{date_hint}\n"]
         for i, r in enumerate(results, 1):
             lines.append(f"[{i}] {r.get('title', '')}")
             lines.append(f"    URL: {r.get('href', '')}")
             lines.append(f"    {r.get('body', '')}")
             lines.append("")
-        lines.append("IMPORTANT: Present these ACTUAL search results to the user. Do NOT substitute with your training data.")
+        lines.append("IMPORTANT: Present these ACTUAL search results. Do NOT substitute with training data.")
+        lines.append("TIP: For breaking news, use web_fetch on the top URL to get full details.")
         return "\n".join(lines).strip()
     except Exception as e:
         return f"Search error: {e}"
@@ -211,37 +342,54 @@ async def tool_web_fetch(url: str) -> str:
 CORE_TOOLS = [
     {"type": "function", "function": {
         "name": "read",
-        "description": "Read a file or list a directory. Can read kernel/ (read-only) and workspace/. Cannot read .env.",
+        "description": "Read a file or list a directory. Paths are relative to your workspace root (e.g. 'pages/game.html', 'tools/', '.').",
         "parameters": {"type": "object", "required": ["path"], "properties": {
-            "path": {"type": "string", "description": "Relative path (e.g. 'workspace/pages/index.html' or 'kernel/agent.py')"},
+            "path": {"type": "string", "description": "Relative path (e.g. 'pages/index.html', 'tools/calc.py', '.')"},
         }},
     }},
     {"type": "function", "function": {
         "name": "write",
-        "description": "Create or overwrite a file. Can ONLY write to workspace/. Auto-commits to git. Use paths like 'workspace/pages/game.html' or 'workspace/tools/calc.py'.",
+        "description": "Create or overwrite a file. Auto-commits to git. Paths relative to workspace root (e.g. 'pages/game.html').",
         "parameters": {"type": "object", "required": ["path", "content"], "properties": {
-            "path": {"type": "string", "description": "Path inside workspace/ (e.g. 'workspace/pages/app.html')"},
+            "path": {"type": "string", "description": "Path (e.g. 'pages/app.html', 'tools/calc.py')"},
             "content": {"type": "string", "description": "Full file content"},
         }},
     }},
     {"type": "function", "function": {
+        "name": "edit",
+        "description": "Edit a file by finding and replacing a specific string. MUCH better than write() for modifying existing files. The old_string must appear exactly ONCE. Read the file first to get exact text.",
+        "parameters": {"type": "object", "required": ["path", "old_string", "new_string"], "properties": {
+            "path": {"type": "string", "description": "Path to file (e.g. 'pages/game.html')"},
+            "old_string": {"type": "string", "description": "Exact text to find (must be unique in the file)"},
+            "new_string": {"type": "string", "description": "Replacement text"},
+        }},
+    }},
+    {"type": "function", "function": {
+        "name": "append",
+        "description": "Append content to the end of a file. Creates the file if it doesn't exist.",
+        "parameters": {"type": "object", "required": ["path", "content"], "properties": {
+            "path": {"type": "string", "description": "Path to file (e.g. 'data/log.txt')"},
+            "content": {"type": "string", "description": "Content to append"},
+        }},
+    }},
+    {"type": "function", "function": {
         "name": "run",
-        "description": "Run a shell command. Working directory is workspace/. Use for: python, pip, git log, etc.",
+        "description": "Run a shell command. Working directory is your workspace root. Use for: python, pip, node, npm, git, etc.",
         "parameters": {"type": "object", "required": ["command"], "properties": {
             "command": {"type": "string", "description": "Shell command"},
         }},
     }},
     {"type": "function", "function": {
         "name": "search",
-        "description": "Search for files (glob: *.html) or text inside files. Searches workspace/ by default.",
+        "description": "Search for files (glob: *.html) or text inside files. Searches entire workspace by default.",
         "parameters": {"type": "object", "required": ["pattern"], "properties": {
             "pattern": {"type": "string", "description": "Glob pattern or text to search"},
-            "path": {"type": "string", "description": "Directory to search", "default": "workspace"},
+            "path": {"type": "string", "description": "Directory to search (default: root)", "default": "."},
         }},
     }},
     {"type": "function", "function": {
         "name": "web_search",
-        "description": "Search the internet via DuckDuckGo. Returns titles, URLs, snippets. Use for finding information, news, docs.",
+        "description": "Search the internet. Returns titles, URLs, snippets. For current events or breaking news, ALWAYS follow up with web_fetch on the top result URL to get full, up-to-date details.",
         "parameters": {"type": "object", "required": ["query"], "properties": {
             "query": {"type": "string", "description": "Search query"},
             "max_results": {"type": "integer", "description": "Number of results (default 5)", "default": 5},
@@ -254,6 +402,28 @@ CORE_TOOLS = [
             "url": {"type": "string", "description": "URL to fetch"},
         }},
     }},
+    {"type": "function", "function": {
+        "name": "remember",
+        "description": "Save a fact to long-term memory. Memories persist across conversations. Use for: user preferences, project context, important facts, things the user tells you to remember.",
+        "parameters": {"type": "object", "required": ["topic", "fact"], "properties": {
+            "topic": {"type": "string", "description": "Memory category (e.g. 'user', 'preferences', 'project', 'notes')"},
+            "fact": {"type": "string", "description": "The fact to remember"},
+        }},
+    }},
+    {"type": "function", "function": {
+        "name": "recall",
+        "description": "Recall memories. Pass a topic to read that memory file, or pass empty string to list all saved topics.",
+        "parameters": {"type": "object", "required": [], "properties": {
+            "topic": {"type": "string", "description": "Topic to recall (empty = list all topics)", "default": ""},
+        }},
+    }},
+    {"type": "function", "function": {
+        "name": "forget",
+        "description": "Delete all memories for a topic.",
+        "parameters": {"type": "object", "required": ["topic"], "properties": {
+            "topic": {"type": "string", "description": "Topic to forget"},
+        }},
+    }},
 ]
 
 
@@ -262,9 +432,14 @@ CORE_TOOLS = [
 TOOL_REGISTRY = {
     "read": lambda args: tool_read(args["path"]),
     "write": lambda args: tool_write(args["path"], args["content"]),
+    "edit": lambda args: tool_edit(args["path"], args["old_string"], args["new_string"]),
+    "append": lambda args: tool_append(args["path"], args["content"]),
     "run": lambda args: tool_run(args["command"]),
-    "search": lambda args: tool_search(args["pattern"], args.get("path", "workspace")),
+    "search": lambda args: tool_search(args["pattern"], args.get("path", ".")),
     "web_search": lambda args: tool_web_search(args["query"], args.get("max_results", 5)),
+    "remember": lambda args: tool_remember(args["topic"], args["fact"]),
+    "recall": lambda args: tool_recall(args.get("topic", "")),
+    "forget": lambda args: tool_forget(args["topic"]),
     # web_fetch is async, handled separately
 }
 
@@ -333,7 +508,3 @@ def _run_custom(name: str, args: dict) -> str:
         return r.stdout.strip()[:5000]
     except Exception as e:
         return f"Error: {e}"
-
-
-class ToolError(Exception):
-    pass

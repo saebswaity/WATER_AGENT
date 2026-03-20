@@ -3,6 +3,7 @@ services:
     build: .
     ports:
       - "8000:8000"
+      - "8001:8001"    # Cell's sidecar (proxied via /x/*)
     volumes:
       - workspace:/app/workspace    # Cell's work persists here
       - db:/app/db                  # Memory persists here

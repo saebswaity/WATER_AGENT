@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Water Container</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism-tomorrow.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js" defer></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-python.min.js" defer></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-javascript.min.js" defer></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js" defer></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-json.min.js" defer></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.0/marked.min.js" defer></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.0.6/purify.min.js" defer></script>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box;}
+  body{background:#0c0c0c;color:#ccc;font-family:'Cascadia Mono','Consolas','Lucida Console','Courier New',monospace;height:100vh;display:flex;flex-direction:column;font-size:15px;}
+  ::selection{background:#264f78;color:#fff;}
+  #output{flex:1;overflow-y:auto;padding:12px 16px 0;line-height:1.5;}
+  .block{border-left:2px solid #1a1a1a;margin:4px 0 12px;padding:2px 0 2px 12px;transition:border-color 0.2s;position:relative;}
+  .block:hover{border-left-color:#333;}
+  .block-time{display:none;position:absolute;right:0;top:0;color:#7a8a9e;font-size:10px;}
+  .block:hover .block-time{display:block;}
+  .block-actions{position:absolute;right:0;top:16px;}
+  .block-actions button{background:#1a1a2e;border:1px solid #3b78ff;color:#3b78ff;font-size:10px;padding:1px 6px;cursor:pointer;font-family:inherit;margin-left:2px;}
+  .block-actions button:hover{color:#fff;border-color:#fff;}
+  .user-msg{color:#3b78ff;white-space:pre-wrap;margin-bottom:4px;}
+  .cell-msg{color:#ccc;}
+  .cell-msg p{margin:0 0 8px;}.cell-msg a{color:#3b78ff;}.cell-msg strong{color:#fff;font-weight:normal;}
+  .cell-msg ul,.cell-msg ol{margin:4px 0 8px 20px;}.cell-msg li{margin:2px 0;}
+  .cell-msg h1,.cell-msg h2,.cell-msg h3{color:#3b78ff;font-size:13px;margin:12px 0 4px;font-weight:bold;}
+  .cell-msg table{border-collapse:collapse;margin:8px 0;font-size:13px;}
+  .cell-msg th{color:#3b78ff;text-align:left;padding:4px 12px 4px 0;border-bottom:1px solid #222;}
+  .cell-msg td{padding:4px 12px 4px 0;border-bottom:1px solid #111;}
+  .cell-msg pre{position:relative;margin:8px 0;border-radius:4px;}
+  .cell-msg pre code{font-size:13px;line-height:1.4;}
+  .cell-msg code:not([class*="language-"]){color:#16c60c;background:#1a1a1a;padding:1px 5px;border-radius:2px;font-size:13px;}
+  .copy-btn{position:absolute;top:4px;right:4px;background:#1a1a2e;border:1px solid #3b78ff;color:#3b78ff;font-size:10px;padding:2px 8px;cursor:pointer;border-radius:3px;font-family:inherit;z-index:1;}
+  .copy-btn:hover{color:#fff;border-color:#3b78ff;}
+  .tool-line{color:#16c60c;font-size:13px;margin:2px 0;display:flex;align-items:center;gap:6px;}
+  .tool-line .spinner{display:inline-block;width:12px;text-align:center;}
+  .tool-line .elapsed{color:#e5c07b;font-size:10px;margin-left:auto;}
+  .tool-done{color:#98c379;}.tool-done .check{color:#16c60c;}
+  .sys{color:#7a8a9e;font-size:14px;min-height:14px;}
+  .streaming::after{content:'▋';color:#3b78ff;}
+  #input-area{padding:0 16px 8px;border-top:1px solid #111;}
+  #input-row{display:flex;align-items:flex-end;padding:8px 0 4px;}
+  #prompt-icon{color:#3b78ff;padding-right:8px;line-height:20px;font-weight:bold;padding-top:2px;}
+  #input{flex:1;background:transparent;border:none;color:#ccc;font-family:inherit;font-size:inherit;outline:none;line-height:20px;caret-color:#ccc;resize:none;overflow:hidden;min-height:20px;max-height:120px;}
+  .btn{background:none;border:1px solid #3b78ff;color:#3b78ff;padding:2px 10px;cursor:pointer;font-family:inherit;font-size:12px;margin-left:8px;}
+  .btn:hover{color:#3b78ff;border-color:#3b78ff;}
+  #upload-btn:hover{color:#16c60c;border-color:#16c60c;}
+  #status{display:flex;justify-content:space-between;padding:3px 16px;background:#080808;border-top:1px solid #111;font-size:12px;color:#7a8a9e;}
+  #status a{color:#3b78ff;text-decoration:none;}#status a:hover{color:#fff;}
+  #guide{display:none;position:fixed;inset:0;background:rgba(12,12,12,0.95);z-index:10;padding:3rem;overflow-y:auto;}
+  #guide .c{max-width:600px;margin:0 auto;color:#999;font-size:13px;line-height:1.7;}
+  #guide h2{color:#3b78ff;font-size:14px;margin-bottom:1rem;}
+  #guide .x{color:#e74c3c;cursor:pointer;float:right;font-size:18px;}#guide .x:hover{color:#fff;}
+  #guide code{color:#16c60c;background:#1a1a1a;padding:1px 4px;}
+  #guide .s{margin-bottom:1.5rem;}
+  pre[class*="language-"]{background:#111;margin:0;padding:12px 16px;border:1px solid #1a1a1a;}
+  code[class*="language-"]{font-family:inherit;text-shadow:none;}
+</style>
+</head>
+<body>
+<div id="output"></div>
+<div id="input-area">
+  <div id="input-row">
+    <span id="prompt-icon">&gt;</span>
+    <textarea id="input" rows="1" autofocus autocomplete="off" spellcheck="false"></textarea>
+    <input type="file" id="file-input" hidden multiple />
+    <button class="btn" id="upload-btn" onclick="document.getElementById('file-input').click()" title="Upload file">&#8593;</button>
+    <button class="btn" id="info-btn" onclick="toggleGuide()" title="Help">?</button>
+  </div>
+</div>
+<div id="status">
+  <span>gemini-flash &middot; <span id="st-conv">no conversation</span></span>
+  <span><a href="/terminal">terminal</a> &middot; <a href="/recover">recover</a> &middot; <a href="/p/dashboard.html">dashboard</a> &middot; <a href="/p/about.html">about</a></span>
+</div>
+<div id="guide">
+  <div class="c">
+    <span class="x" onclick="toggleGuide()">&times;</span>
+    <h2>Water Container</h2>
+    <div class="s">A cell. It starts as water. It takes the shape of what you need.</div>
+    <div class="s"><strong style="color:#3b78ff;">Try saying:</strong><br><code>"Build me a tic-tac-toe game"</code><br><code>"Search the web for Python docs"</code><br><code>"Show me your files"</code></div>
+    <div class="s"><strong style="color:#3b78ff;">Commands</strong><br><code>/clear</code> new conversation &middot; <code>/compact</code> summarize &amp; trim history</div>
+    <div class="s"><strong style="color:#3b78ff;">Shortcuts</strong><br><code>Enter</code> send &middot; <code>Shift+Enter</code> new line &middot; <code>&#8593;/&#8595;</code> history</div>
+    <div class="s" style="color:#333;font-style:italic;">"Be water, my friend."</div>
+  </div>
+</div>
+<script>
+const out = document.getElementById('output');
+const inp = document.getElementById('input');
+const fileInput = document.getElementById('file-input');
+const stConv = document.getElementById('st-conv');
+// Safe localStorage helpers
+function lsGet(k,d){try{const v=localStorage.getItem(k);return v!==null?v:d;}catch(e){return d;}}
+function lsGetJSON(k,d){try{return JSON.parse(localStorage.getItem(k))||d;}catch(e){return d;}}
+function lsSet(k,v){try{localStorage.setItem(k,typeof v==='string'?v:JSON.stringify(v));}catch(e){}}
+function lsRemove(k){try{localStorage.removeItem(k);}catch(e){}}
+
+let convId = lsGet('water_conv_id', null);
+let cmdHistory = lsGetJSON('water_history', []);
+let chatLog = lsGetJSON('water_chatlog', []);
+let histIdx = -1;
+const spin = ['⠋','⠙','⠹','⠸','⠼','⠴','⠦','⠧','⠇','⠏'];
+
+if (convId) stConv.textContent = convId;
+
+// Restore chat on load
+window.addEventListener('DOMContentLoaded', () => {
+  if (!chatLog.length) {
+    addSys('Water Container v0.2.0');
+    addSys('Type anything. I\'ll become what you need.');
+    addSys('\u00a0');
+  } else {
+    chatLog.forEach(entry => {
+      const block = document.createElement('div');
+      block.className = 'block';
+      if (entry.user) {
+        const u = document.createElement('div'); u.className='user-msg'; u.textContent='> '+entry.user; block.appendChild(u);
+      }
+      if (entry.tools && entry.tools.length) {
+        entry.tools.forEach(t => {
+          const tl = document.createElement('div'); tl.className='tool-line tool-done';
+          tl.innerHTML = '<span class="check">✓</span> ' + t;
+          block.appendChild(tl);
+        });
+      }
+      if (entry.reply) {
+        const c = document.createElement('div'); c.className='cell-msg';
+        renderMarkdown(c, entry.reply);
+        block.appendChild(c);
+      }
+      const actions = document.createElement('div'); actions.className='block-actions';
+      actions.innerHTML='<button onclick="copyBlock(this)">copy</button>';
+      block.appendChild(actions);
+      out.appendChild(block);
+    });
+    scroll();
+  }
+});
+
+inp.addEventListener('input', () => { inp.style.height='auto'; inp.style.height=Math.min(inp.scrollHeight,120)+'px'; });
+inp.addEventListener('keydown', e => {
+  if (e.key==='Enter'&&!e.shiftKey){e.preventDefault();send();}
+  else if(e.key==='ArrowUp'&&inp.value===''){e.preventDefault();if(histIdx<cmdHistory.length-1){histIdx++;inp.value=cmdHistory[histIdx];}}
+  else if(e.key==='ArrowDown'&&histIdx>=0){e.preventDefault();histIdx--;inp.value=histIdx>=0?cmdHistory[histIdx]:'';}
+});
+
+fileInput.addEventListener('change', async () => {
+  for (const file of fileInput.files) {
+    addSys(`Uploading: ${file.name} (${(file.size/1024).toFixed(1)}KB)`);
+    const form = new FormData(); form.append('file', file);
+    try {
+      const r = await fetch('/upload', {method:'POST',body:form});
+      const data = await r.json();
+      if (data.path) { addSys('uploaded: '+data.path); inp.value=`I uploaded a file: ${data.path} (${file.name}, ${(file.size/1024).toFixed(1)}KB). Please acknowledge it.`; send(); }
+      else { addSys('Upload failed: '+(data.error||'unknown')); }
+    } catch(e) { addSys('Upload error: '+e.message); }
+  }
+  fileInput.value='';
+});
+
+async function send() {
+  const text = inp.value.trim(); if (!text) return;
+
+  // Handle slash commands
+  if (text === '/clear') {
+    inp.value=''; convId=null; chatLog=[]; out.innerHTML='';
+    lsRemove('water_conv_id'); lsRemove('water_chatlog');
+    addSys('Water Container v0.2.0'); addSys('New conversation started.'); addSys('\u00a0');
+    stConv.textContent='no conversation';
+    return;
+  }
+  if (text === '/compact') {
+    inp.value='';
+    if (chatLog.length > 10) { chatLog = chatLog.slice(-10); lsSet('water_chatlog',chatLog); }
+    addSys('Chat log compacted to last 10 entries.');
+    return;
+  }
+
+  cmdHistory.unshift(text); histIdx=-1;
+  lsSet('water_history',cmdHistory.slice(0,50));
+  inp.value=''; inp.style.height='auto'; inp.disabled=true;
+
+  const block = document.createElement('div'); block.className='block';
+  const time = new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+  block.innerHTML=`<span class="block-time">${time}</span>`;
+  const userDiv = document.createElement('div'); userDiv.className='user-msg'; userDiv.textContent='> '+text; block.appendChild(userDiv);
+  const cellDiv = document.createElement('div'); cellDiv.className='cell-msg streaming'; block.appendChild(cellDiv);
+  out.appendChild(block); scroll();
+
+  let fullText='', toolTimers={}, toolNames=[];
+  const logEntry = {user: text, tools: [], reply: ''};
+
+  try {
+    const url=`/stream?message=${encodeURIComponent(text)}${convId?'&conversation_id='+convId:''}`;
+    const source = new EventSource(url);
+    source.onmessage = (e) => {
+      if(e.data==='[DONE]'){source.close();finish();return;}
+      const ev=JSON.parse(e.data);
+      if(ev.type==='conversation_id'){convId=ev.conversation_id;stConv.textContent=convId;lsSet('water_conv_id',convId);}
+      else if(ev.type==='token'){fullText+=ev.content;renderMarkdown(cellDiv,fullText);scroll();}
+      else if(ev.type==='action'){
+        const toolEl=document.createElement('div');toolEl.className='tool-line';
+        const toolId='tool-'+Math.random().toString(36).slice(2,8); toolEl.id=toolId;
+        const argsStr=Object.entries(ev.args||{}).map(([k,v])=>`${k}=${JSON.stringify(v).slice(0,30)}`).join(', ');
+        const label=`${ev.tool}(${argsStr})`;
+        toolEl.innerHTML=`<span class="spinner">${spin[0]}</span> ${label} <span class="elapsed">0.0s</span>`;
+        block.insertBefore(toolEl,cellDiv);
+        toolNames.push(label);
+        let frame=0; const start=performance.now();
+        toolTimers[toolId]=setInterval(()=>{frame=(frame+1)%spin.length;const el=document.getElementById(toolId);if(!el){clearInterval(toolTimers[toolId]);return;}el.querySelector('.spinner').textContent=spin[frame];el.querySelector('.elapsed').textContent=((performance.now()-start)/1000).toFixed(1)+'s';},80);
+        scroll();
+      }
+      else if(ev.type==='done'){source.close();finish();}
+      else if(ev.type==='error'){source.close();fullText+='\nerror: '+ev.content;renderMarkdown(cellDiv,fullText);finish();}
+    };
+    source.onerror=()=>{source.close();if(!fullText)cellDiv.textContent='(connection error)';finish();};
+  }catch(e){cellDiv.textContent='error: '+e.message;finish();}
+
+  function finish(){
+    for(const[id,timer]of Object.entries(toolTimers)){clearInterval(timer);const el=document.getElementById(id);if(el){el.classList.add('tool-done');el.querySelector('.spinner').innerHTML='<span class="check">✓</span>';}}
+    cellDiv.classList.remove('streaming');
+    const actions=document.createElement('div');actions.className='block-actions';actions.innerHTML='<button onclick="copyBlock(this)">copy</button>';block.appendChild(actions);
+    out.appendChild(document.createElement('div'));
+    // Save to chatLog
+    logEntry.tools=toolNames; logEntry.reply=fullText;
+    chatLog.push(logEntry);
+    if(chatLog.length>100) chatLog=chatLog.slice(-100);
+    lsSet('water_chatlog',chatLog);
+    inp.disabled=false;inp.focus();scroll();
+  }
+}
+
+function renderMarkdown(el,text){
+  if(typeof marked==='undefined'){el.textContent=text;return;}
+  marked.setOptions({breaks:true,gfm:true,highlight:function(code,lang){if(typeof Prism!=='undefined'&&Prism.languages[lang])return Prism.highlight(code,Prism.languages[lang],lang);return code;}});
+  const html=marked.parse(text);
+  el.innerHTML=typeof DOMPurify!=='undefined'?DOMPurify.sanitize(html):html;
+  // Add copy buttons to code blocks
+  el.querySelectorAll('pre').forEach(pre=>{if(!pre.querySelector('.copy-btn')){const btn=document.createElement('button');btn.className='copy-btn';btn.textContent='copy';btn.onclick=()=>{navigator.clipboard.writeText((pre.querySelector('code')||pre).textContent);btn.textContent='copied!';setTimeout(()=>btn.textContent='copy',1500);};pre.style.position='relative';pre.appendChild(btn);}});
+  // Make /p/ paths clickable links
+  el.querySelectorAll('p,li,td').forEach(node=>{
+    if(node.querySelector('a,code,pre'))return;
+    node.innerHTML=node.innerHTML.replace(/\/p\/[\w\-\.\/]+/g, m=>`<a href="${m}" target="_blank" style="color:#3b78ff;text-decoration:underline;">${m}</a>`);
+  });
+  // Make URLs clickable
+  el.querySelectorAll('p,li,td').forEach(node=>{
+    if(node.querySelector('a'))return;
+    node.innerHTML=node.innerHTML.replace(/(https?:\/\/[^\s<]+)/g, m=>`<a href="${m}" target="_blank" rel="noopener" style="color:#3b78ff;text-decoration:underline;">${m}</a>`);
+  });
+}
+
+function addSys(text){const d=document.createElement('div');d.className='sys';d.textContent=text;out.appendChild(d);scroll();}
+function scroll(){out.scrollTop=out.scrollHeight;}
+function copyBlock(btn){const c=btn.closest('.block').querySelector('.cell-msg');navigator.clipboard.writeText(c?c.textContent:'');btn.textContent='copied!';setTimeout(()=>btn.textContent='copy',1500);}
+function toggleGuide(){const g=document.getElementById('guide');g.style.display=g.style.display==='block'?'none':'block';}
+</script>
+</body>
+</html>

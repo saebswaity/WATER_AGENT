@@ -60,11 +60,22 @@
   #guide .s{margin-bottom:1.5rem;}
   pre[class*="language-"]{background:#111;margin:0;padding:12px 16px;border:1px solid #1a1a1a;}
   code[class*="language-"]{font-family:inherit;text-shadow:none;}
+
+  /* Command menu */
+  #cmd-menu{display:none;position:absolute;bottom:100%;left:0;right:0;background:#111;border:1px solid #222;border-bottom:none;max-height:300px;overflow-y:auto;z-index:20;}
+  .cmd-item{padding:6px 16px;cursor:pointer;display:flex;justify-content:space-between;font-size:13px;}
+  .cmd-item:hover,.cmd-item.active{background:#1a1a2e;color:#3b78ff;}
+  .cmd-item .cmd-name{color:#3b78ff;}
+  .cmd-item .cmd-desc{color:#7a8a9e;font-size:12px;}
+  .cmd-item.model-item .cmd-name{color:#e5c07b;}
+  .cmd-item.model-item:hover,.cmd-item.model-item.active{color:#e5c07b;}
+  .cmd-section{padding:4px 16px 2px;color:#555;font-size:10px;text-transform:uppercase;letter-spacing:1px;}
 </style>
 </head>
 <body>
 <div id="output"></div>
-<div id="input-area">
+<div id="input-area" style="position:relative;">
+  <div id="cmd-menu"></div>
   <div id="input-row">
     <span id="prompt-icon">&gt;</span>
     <textarea id="input" rows="1" autofocus autocomplete="off" spellcheck="false"></textarea>
@@ -74,7 +85,7 @@
   </div>
 </div>
 <div id="status">
-  <span>gemini-flash &middot; <span id="st-conv">no conversation</span></span>
+  <span>gemini-flash &middot; <span id="st-conv">no conversation</span> &middot; <span id="st-ctx" title="Estimated context usage">ctx: —</span></span>
   <span><a href="/terminal">terminal</a> &middot; <a href="/recover">recover</a> &middot; <a href="/p/dashboard.html">dashboard</a> &middot; <a href="/p/about.html">about</a></span>
 </div>
 <div id="guide">
@@ -93,6 +104,16 @@ const out = document.getElementById('output');
 const inp = document.getElementById('input');
 const fileInput = document.getElementById('file-input');
 const stConv = document.getElementById('st-conv');
+const stCtx = document.getElementById('st-ctx');
+function updateCtx(ev){
+  const pct = ev.percent||0;
+  const used = ev.used||0;
+  const limit = ev.limit||0;
+  const usedK = used>=1000?(used/1000).toFixed(0)+'k':used;
+  const limitK = limit>=1000000?(limit/1000000).toFixed(0)+'M':limit>=1000?(limit/1000).toFixed(0)+'k':limit;
+  stCtx.textContent=`ctx: ${pct}% (${usedK}/${limitK})`;
+  stCtx.style.color = pct>80?'#e74c3c':pct>50?'#e5c07b':'#98c379';
+}
 // Safe localStorage helpers
 function lsGet(k,d){try{const v=localStorage.getItem(k);return v!==null?v:d;}catch(e){return d;}}
 function lsGetJSON(k,d){try{return JSON.parse(localStorage.getItem(k))||d;}catch(e){return d;}}
@@ -102,10 +123,89 @@ function lsRemove(k){try{localStorage.removeItem(k);}catch(e){}}
 let convId = lsGet('water_conv_id', null);
 let cmdHistory = lsGetJSON('water_history', []);
 let chatLog = lsGetJSON('water_chatlog', []);
+let currentModel = lsGet('water_model', null);
 let histIdx = -1;
 const spin = ['⠋','⠙','⠹','⠸','⠼','⠴','⠦','⠧','⠇','⠏'];
 
+// Available models on OpenRouter
+const MODELS = [
+  {id:'google/gemini-3-flash-preview', name:'Gemini 3 Flash', ctx:'1M', default:true},
+  {id:'minimax/minimax-m2.5', name:'MiniMax M2.5', ctx:'196k'},
+];
+
+const COMMANDS = [
+  {cmd:'/clear', desc:'Start new conversation'},
+  {cmd:'/compact', desc:'Trim chat log to last 10'},
+  {cmd:'/model', desc:'Switch LLM model'},
+  {cmd:'/models', desc:'List available models'},
+  {cmd:'/memory', desc:'Show saved memories'},
+];
+
+const cmdMenu = document.getElementById('cmd-menu');
+let menuItems = [], menuIdx = -1;
+
+function showMenu(filter) {
+  let html = '';
+  menuItems = [];
+
+  if (filter.startsWith('/model ') || filter === '/model' || filter === '/models') {
+    html += '<div class="cmd-section">Models</div>';
+    const q = filter.replace('/model ','').replace('/model','').replace('/models','').toLowerCase();
+    MODELS.forEach(m => {
+      if (!q || m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q)) {
+        const active = (currentModel || MODELS[0].id) === m.id ? ' ★' : '';
+        html += `<div class="cmd-item model-item" data-value="/model ${m.id}"><span class="cmd-name">${m.name}${active}</span><span class="cmd-desc">${m.ctx} ctx</span></div>`;
+        menuItems.push(`/model ${m.id}`);
+      }
+    });
+  } else {
+    html += '<div class="cmd-section">Commands</div>';
+    const q = filter.slice(1).toLowerCase();
+    COMMANDS.forEach(c => {
+      if (!q || c.cmd.toLowerCase().includes(q)) {
+        html += `<div class="cmd-item" data-value="${c.cmd}"><span class="cmd-name">${c.cmd}</span><span class="cmd-desc">${c.desc}</span></div>`;
+        menuItems.push(c.cmd);
+      }
+    });
+  }
+
+  if (menuItems.length === 0) { cmdMenu.style.display='none'; return; }
+  cmdMenu.innerHTML = html;
+  cmdMenu.style.display = 'block';
+  menuIdx = -1;
+
+  cmdMenu.querySelectorAll('.cmd-item').forEach((el,i) => {
+    el.addEventListener('click', () => { selectMenuItem(i); });
+    el.addEventListener('mouseenter', () => {
+      cmdMenu.querySelectorAll('.cmd-item').forEach(e=>e.classList.remove('active'));
+      el.classList.add('active'); menuIdx=i;
+    });
+  });
+}
+
+function hideMenu() { cmdMenu.style.display='none'; menuItems=[]; menuIdx=-1; }
+
+function selectMenuItem(idx) {
+  if (idx >= 0 && idx < menuItems.length) {
+    const val = menuItems[idx];
+    if (val.startsWith('/model ') && val.split(' ').length > 1 && val !== '/model') {
+      inp.value = val;
+      hideMenu();
+      send();
+    } else {
+      inp.value = val + ' ';
+      hideMenu();
+      inp.focus();
+    }
+  }
+}
+
 if (convId) stConv.textContent = convId;
+function updateModelDisplay() {
+  const m = MODELS.find(m=>m.id===currentModel) || MODELS[0];
+  stConv.parentElement.innerHTML = `${m.name} &middot; <span id="st-conv">${convId||'no conversation'}</span>`;
+}
+updateModelDisplay();
 
 // Restore chat on load
 window.addEventListener('DOMContentLoaded', () => {
@@ -141,12 +241,28 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 });
 
-inp.addEventListener('input', () => { inp.style.height='auto'; inp.style.height=Math.min(inp.scrollHeight,120)+'px'; });
+inp.addEventListener('input', () => {
+  inp.style.height='auto'; inp.style.height=Math.min(inp.scrollHeight,120)+'px';
+  // Show command menu when typing /
+  const v = inp.value;
+  if (v.startsWith('/')) { showMenu(v); } else { hideMenu(); }
+});
 inp.addEventListener('keydown', e => {
-  if (e.key==='Enter'&&!e.shiftKey){e.preventDefault();send();}
+  // Menu navigation
+  if (cmdMenu.style.display==='block') {
+    if (e.key==='ArrowDown'){e.preventDefault();menuIdx=Math.min(menuIdx+1,menuItems.length-1);highlightMenu();return;}
+    if (e.key==='ArrowUp'){e.preventDefault();menuIdx=Math.max(menuIdx-1,0);highlightMenu();return;}
+    if ((e.key==='Enter'||e.key==='Tab')&&menuIdx>=0){e.preventDefault();selectMenuItem(menuIdx);return;}
+    if (e.key==='Escape'){e.preventDefault();hideMenu();return;}
+  }
+  if (e.key==='Enter'&&!e.shiftKey){e.preventDefault();hideMenu();send();}
   else if(e.key==='ArrowUp'&&inp.value===''){e.preventDefault();if(histIdx<cmdHistory.length-1){histIdx++;inp.value=cmdHistory[histIdx];}}
   else if(e.key==='ArrowDown'&&histIdx>=0){e.preventDefault();histIdx--;inp.value=histIdx>=0?cmdHistory[histIdx]:'';}
+  else if(e.key==='Escape'){hideMenu();}
 });
+function highlightMenu(){
+  cmdMenu.querySelectorAll('.cmd-item').forEach((el,i)=>{el.classList.toggle('active',i===menuIdx);});
+}
 
 fileInput.addEventListener('change', async () => {
   for (const file of fileInput.files) {
@@ -179,6 +295,38 @@ async function send() {
     addSys('Chat log compacted to last 10 entries.');
     return;
   }
+  if (text.startsWith('/model ')) {
+    inp.value='';
+    const modelId = text.slice(7).trim();
+    const found = MODELS.find(m=>m.id===modelId);
+    if (found) {
+      currentModel = found.id;
+      lsSet('water_model', currentModel);
+      updateModelDisplay();
+      addSys(`Model switched to: ${found.name} (${found.id})`);
+    } else {
+      addSys(`Unknown model: ${modelId}. Type /models to see available.`);
+    }
+    return;
+  }
+  if (text === '/models') {
+    inp.value='';
+    const cur = currentModel || MODELS[0].id;
+    addSys('Available models:');
+    MODELS.forEach(m => {
+      const mark = m.id === cur ? ' ★ (active)' : '';
+      addSys(`  ${m.name} — ${m.ctx} ctx${mark}`);
+    });
+    addSys('Use /model to switch.');
+    return;
+  }
+  if (text === '/memory') {
+    inp.value=''; inp.disabled=true;
+    const url = `/stream?message=${encodeURIComponent('recall()')}${convId?'&conversation_id='+convId:''}${currentModel?'&model='+encodeURIComponent(currentModel):''}`;
+    // Just ask the cell to recall memories
+    inp.value = 'What do you remember about me? Use the recall tool.';
+    send(); return;
+  }
 
   cmdHistory.unshift(text); histIdx=-1;
   lsSet('water_history',cmdHistory.slice(0,50));
@@ -195,7 +343,7 @@ async function send() {
   const logEntry = {user: text, tools: [], reply: ''};
 
   try {
-    const url=`/stream?message=${encodeURIComponent(text)}${convId?'&conversation_id='+convId:''}`;
+    const url=`/stream?message=${encodeURIComponent(text)}${convId?'&conversation_id='+convId:''}${currentModel?'&model='+encodeURIComponent(currentModel):''}`;
     const source = new EventSource(url);
     source.onmessage = (e) => {
       if(e.data==='[DONE]'){source.close();finish();return;}
@@ -214,6 +362,7 @@ async function send() {
         toolTimers[toolId]=setInterval(()=>{frame=(frame+1)%spin.length;const el=document.getElementById(toolId);if(!el){clearInterval(toolTimers[toolId]);return;}el.querySelector('.spinner').textContent=spin[frame];el.querySelector('.elapsed').textContent=((performance.now()-start)/1000).toFixed(1)+'s';},80);
         scroll();
       }
+      else if(ev.type==='context'){updateCtx(ev);}
       else if(ev.type==='done'){source.close();finish();}
       else if(ev.type==='error'){source.close();fullText+='\nerror: '+ev.content;renderMarkdown(cellDiv,fullText);finish();}
     };

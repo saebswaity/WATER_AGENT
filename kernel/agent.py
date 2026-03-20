@@ -18,6 +18,35 @@ logger = logging.getLogger("water.agent")
 
 CELL_ROOT = Path(__file__).resolve().parent.parent
 
+# Context window sizes per model (tokens)
+MODEL_CONTEXT = {
+    "google/gemini-3-flash-preview": 1_000_000,
+    "minimax/minimax-m2.5": 1_000_000,
+}
+DEFAULT_CONTEXT = 128_000
+
+
+def _estimate_tokens(messages: list) -> int:
+    """Rough token estimate: ~4 chars per token for English text."""
+    total_chars = 0
+    for msg in messages:
+        if isinstance(msg, dict):
+            content = msg.get("content") or ""
+            total_chars += len(content)
+            # Count tool call arguments too
+            for tc in msg.get("tool_calls", []):
+                total_chars += len(tc.get("function", {}).get("arguments", ""))
+                total_chars += len(tc.get("function", {}).get("name", ""))
+    return total_chars // 4
+
+
+def _context_info(messages: list, model: str) -> dict:
+    """Return context usage info."""
+    used = _estimate_tokens(messages)
+    limit = MODEL_CONTEXT.get(model, DEFAULT_CONTEXT)
+    pct = min(round((used / limit) * 100, 1), 100.0)
+    return {"used": used, "limit": limit, "percent": pct}
+
 
 def load_cell() -> dict:
     with open(CELL_ROOT / "cell.yaml") as f:
@@ -78,7 +107,13 @@ def _system_prompt(cell: dict) -> str:
         "- tools/           → Custom LLM tools (.json schema + .py handler)\n"
         "- sidecar/main.py  → Your own backend server (auto-started, proxied at /x/*)\n"
         "- uploads/         → Files uploaded by the user from the browser\n"
+        "- images/          → Downloaded images\n"
         "- data/            → Any data you need to store\n"
+        "\n"
+        "FILE URLs:\n"
+        "- Any file in workspace is accessible at /f/<path> (e.g. /f/images/cat.jpg, /f/uploads/doc.pdf)\n"
+        "- Pages are at /p/<filename> (e.g. /p/game.html)\n"
+        "- When you download or create images/files, tell the user the /f/ URL so they can view them.\n"
         "\n"
         "The chat UI is managed by the kernel. You CANNOT see or modify it.\n"
         "If you need a custom UI, build it as a page in pages/ and tell the user the URL.\n"
@@ -111,10 +146,12 @@ def _system_prompt(cell: dict) -> str:
     )
 
 
-async def run(message: str, conversation_id: str | None = None) -> dict:
+async def run(message: str, conversation_id: str | None = None, model_override: str | None = None) -> dict:
     """The one loop. Send a message, get a response. The cell thinks and acts."""
     cell = load_cell()
     llm = cell["llm"]
+    if model_override:
+        llm = {**llm, "model": model_override}
     api_key = os.environ.get("OPENROUTER_API_KEY", "")
 
     if not api_key:
@@ -205,10 +242,12 @@ async def run(message: str, conversation_id: str | None = None) -> dict:
     return {"reply": "Hit tool call limit (20). Partial work done.", "actions": actions, "conversation_id": conversation_id}
 
 
-async def run_stream(message: str, conversation_id: str | None = None):
+async def run_stream(message: str, conversation_id: str | None = None, model_override: str | None = None):
     """Streaming version of run(). Yields SSE events as the agent works."""
     cell = load_cell()
     llm = cell["llm"]
+    if model_override:
+        llm = {**llm, "model": model_override}
     api_key = os.environ.get("OPENROUTER_API_KEY", "")
 
     if not api_key:
@@ -224,6 +263,10 @@ async def run_stream(message: str, conversation_id: str | None = None):
     history = memory.get_messages(conversation_id, limit=30)
     messages = [{"role": "system", "content": _system_prompt(cell)}] + history
     all_tools = tools.get_all_tools()
+
+    # Send context usage info
+    ctx = _context_info(messages, llm["model"])
+    yield {"type": "context", **ctx}
 
     async with httpx.AsyncClient(timeout=120) as client:
         for _ in range(20):
@@ -333,5 +376,9 @@ async def run_stream(message: str, conversation_id: str | None = None):
                 tool_msg = {"role": "tool", "tool_call_id": tc["id"], "content": result}
                 memory.save_message(conversation_id, "tool", result, tool_call_id=tc["id"])
                 messages.append(tool_msg)
+
+            # Update context usage after tool calls
+            ctx = _context_info(messages, llm["model"])
+            yield {"type": "context", **ctx}
 
     yield {"type": "done", "conversation_id": conversation_id}

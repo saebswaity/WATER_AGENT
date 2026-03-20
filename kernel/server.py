@@ -1,11 +1,12 @@
 """Server — thin HTTP layer. Routes, proxies, streams. Never grows beyond this.
 
-Endpoints (7 total, FINAL):
+Endpoints:
   GET  /           → workspace/ui/index.html (or bare fallback)
   POST /chat       → agent loop (returns JSON)
   GET  /stream     → SSE streaming agent loop
   POST /upload     → save file to workspace/uploads/
   GET  /p/*        → static files from workspace/pages/
+  GET  /f/*        → serve any file from workspace/ (images, uploads, data)
   GET  /conversations → list conversations
   ANY  /x/*        → reverse proxy to cell sidecar (port 8001)
 """
@@ -155,7 +156,8 @@ async def chat(request: Request):
     if not message.strip():
         return JSONResponse({"reply": "", "actions": [], "conversation_id": conversation_id})
 
-    result = await agent.run(message, conversation_id)
+    model = body.get("model")
+    result = await agent.run(message, conversation_id, model_override=model)
 
     # Check if sidecar was created during this turn
     _start_sidecar()
@@ -170,12 +172,13 @@ async def stream(request: Request):
     """SSE endpoint for streaming agent responses."""
     message = request.query_params.get("message", "")
     conversation_id = request.query_params.get("conversation_id")
+    model = request.query_params.get("model")
 
     if not message.strip():
         return JSONResponse({"error": "empty message"})
 
     async def event_stream():
-        async for event in agent.run_stream(message, conversation_id):
+        async for event in agent.run_stream(message, conversation_id, model_override=model):
             yield f"data: {json.dumps(event)}\n\n"
         yield "data: [DONE]\n\n"
 
@@ -194,6 +197,23 @@ async def serve_page(path: str):
 
     if not file_path.exists():
         return JSONResponse(status_code=404, content={"error": f"/{path} not found"})
+
+    return FileResponse(file_path)
+
+
+# ── Serve workspace files (images, uploads, data, etc.) ──────
+
+@app.get("/f/{path:path}")
+async def serve_file(path: str):
+    """Serve any file from workspace/. Used for images, uploads, data files, etc.
+    Example: /f/images/cat.jpg, /f/uploads/doc.pdf"""
+    file_path = (WORKSPACE / path).resolve()
+
+    if not str(file_path).startswith(str(WORKSPACE.resolve())):
+        return JSONResponse(status_code=403, content={"error": "forbidden"})
+
+    if not file_path.exists() or not file_path.is_file():
+        return JSONResponse(status_code=404, content={"error": f"{path} not found"})
 
     return FileResponse(file_path)
 

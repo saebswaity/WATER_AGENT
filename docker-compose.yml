@@ -3,14 +3,12 @@ services:
     build: .
     ports:
       - "8000:8000"
-      - "8001:8001"    # Cell's sidecar (proxied via /x/*)
     volumes:
-      - workspace:/app/workspace    # Cell's work persists here
-      - db:/app/db                  # Memory persists here
+      - ./workspace:/app/workspace    # Shared with host — visible on your machine
+      - ./db:/app/db                  # SQLite persists on host
+      - ./cells:/app/cells            # Cell configs shared with host
     environment:
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
-    # Security: entire filesystem read-only except volumes
-    read_only: true
     tmpfs:
       - /tmp
     security_opt:
@@ -18,7 +16,3 @@ services:
     cap_drop:
       - ALL
     restart: unless-stopped
-
-volumes:
-  workspace:
-  db:

@@ -70,10 +70,56 @@
   .cmd-item.model-item .cmd-name{color:#e5c07b;}
   .cmd-item.model-item:hover,.cmd-item.model-item.active{color:#e5c07b;}
   .cmd-section{padding:4px 16px 2px;color:#555;font-size:10px;text-transform:uppercase;letter-spacing:1px;}
+
+  /* Cell tabs */
+  #cell-tabs{display:flex;padding:0 16px;border-bottom:1px solid #111;background:#080808;gap:0;overflow-x:auto;}
+  .cell-tab{padding:6px 14px;font-size:12px;cursor:pointer;color:#7a8a9e;border-bottom:2px solid transparent;white-space:nowrap;transition:all 0.15s;}
+  .cell-tab:hover{color:#ccc;}
+  .cell-tab.active{color:#e5c07b;border-bottom-color:#e5c07b;}
+  .cell-tab .tab-dot{display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:6px;}
+  .cell-tab.active .tab-dot{background:#e5c07b;}
+  .cell-tab:not(.active) .tab-dot{background:#333;}
+  .cell-tab .tab-badge{background:#1a1a2e;color:#3b78ff;font-size:9px;padding:0 4px;border-radius:2px;margin-left:6px;}
+  .cell-tab.files-tab{color:#16c60c;margin-left:auto;}
+  .cell-tab.files-tab.active{color:#16c60c;border-bottom-color:#16c60c;}
+
+  /* File browser */
+  #file-browser{display:none;flex:1;overflow:hidden;}
+  #file-browser.active{display:flex;}
+  #output.hidden{display:none;}
+  #input-area.hidden{display:none;}
+  .fb{display:flex;flex:1;overflow:hidden;}
+  .fb-list{flex:1;overflow-y:auto;padding:8px 0;}
+  .fb-preview{width:40%;border-left:1px solid #111;overflow-y:auto;padding:12px;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;}
+  .fb-preview.empty{color:#333;display:flex;align-items:center;justify-content:center;}
+  .fb-path{padding:6px 16px;color:#3b78ff;font-size:12px;border-bottom:1px solid #111;display:flex;align-items:center;gap:6px;}
+  .fb-path span{cursor:pointer;}.fb-path span:hover{color:#fff;}
+  .fb-path .sep{color:#333;}
+  .fb-row{display:flex;align-items:center;padding:3px 16px;cursor:pointer;font-size:13px;gap:8px;}
+  .fb-row:hover{background:#111;}
+  .fb-row.selected{background:#1a1a2e;color:#3b78ff;}
+  .fb-icon{width:16px;text-align:center;color:#555;font-size:12px;}
+  .fb-name{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .fb-dir .fb-name{color:#3b78ff;}
+  .fb-file .fb-name{color:#ccc;}
+  .fb-size{color:#555;font-size:11px;min-width:60px;text-align:right;}
+  .fb-ext{color:#555;font-size:11px;min-width:40px;}
+  .fb-img{max-width:100%;max-height:60vh;border:1px solid #1a1a1a;margin-bottom:8px;}
+  .fb-text{width:100%;background:#0a0a0a;color:#ccc;border:1px solid #1a1a1a;padding:12px;font-family:inherit;font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-y:auto;flex:1;}
+  .fb-info{color:#555;font-size:11px;margin-top:8px;}
+  .fb-dl{color:#3b78ff;text-decoration:none;font-size:12px;margin-top:4px;}.fb-dl:hover{color:#fff;}
 </style>
 </head>
 <body>
+<div id="cell-tabs"></div>
 <div id="output"></div>
+<div id="file-browser">
+  <div class="fb-path" id="fb-path"></div>
+  <div class="fb">
+    <div class="fb-list" id="fb-list"></div>
+    <div class="fb-preview empty" id="fb-preview">select a file to preview</div>
+  </div>
+</div>
 <div id="input-area" style="position:relative;">
   <div id="cmd-menu"></div>
   <div id="input-row">
@@ -85,8 +131,8 @@
   </div>
 </div>
 <div id="status">
-  <span>gemini-flash &middot; <span id="st-conv">no conversation</span> &middot; <span id="st-ctx" title="Estimated context usage">ctx: —</span></span>
-  <span><a href="/terminal">terminal</a> &middot; <a href="/recover">recover</a> &middot; <a href="/p/dashboard.html">dashboard</a> &middot; <a href="/p/about.html">about</a></span>
+  <span><span id="st-cell" style="color:#e5c07b">water</span> &middot; <span id="st-model">gemini-flash</span> &middot; <span id="st-conv">new</span> &middot; <span id="st-ctx" title="Estimated context usage">ctx: —</span></span>
+  <span><a href="/terminal">terminal</a> &middot; <a href="/p/files.html">files</a> &middot; <a href="/recover">recover</a> &middot; <a href="/p/docs.html">docs</a></span>
 </div>
 <div id="guide">
   <div class="c">
@@ -124,10 +170,251 @@ let convId = lsGet('water_conv_id', null);
 let cmdHistory = lsGetJSON('water_history', []);
 let chatLog = lsGetJSON('water_chatlog', []);
 let currentModel = lsGet('water_model', null);
+let currentCell = lsGet('water_cell', 'water');
+let availableCells = [];
 let histIdx = -1;
 const spin = ['⠋','⠙','⠹','⠸','⠼','⠴','⠦','⠧','⠇','⠏'];
 
-// Available models on OpenRouter
+// Load cells from server and render tabs
+const cellTabsEl = document.getElementById('cell-tabs');
+// Per-cell chat logs and conversation IDs
+let cellConvs = lsGetJSON('water_cell_convs', {}); // {cellId: convId}
+let cellLogs = lsGetJSON('water_cell_logs', {});   // {cellId: [{user,reply,tools}]}
+
+async function loadCells() {
+  try {
+    const r = await fetch('/cells');
+    availableCells = await r.json();
+  } catch(e) { availableCells = [{id:'water',name:'water',purpose:'default'}]; }
+  renderCellTabs();
+}
+
+let filesMode = false;
+const fileBrowser = document.getElementById('file-browser');
+const inputArea = document.getElementById('input-area');
+
+function renderCellTabs() {
+  cellTabsEl.innerHTML = '';
+  availableCells.forEach(c => {
+    const tab = document.createElement('div');
+    tab.className = 'cell-tab' + (!filesMode && c.id === currentCell ? ' active' : '');
+    tab.innerHTML = `<span class="tab-dot"></span>${c.name}`;
+    tab.title = c.purpose;
+    tab.addEventListener('click', () => { if(filesMode){filesMode=false;showChat();}switchCell(c.id); });
+    cellTabsEl.appendChild(tab);
+  });
+  // Files tab — pushed to the right
+  const ftab = document.createElement('div');
+  ftab.className = 'cell-tab files-tab' + (filesMode ? ' active' : '');
+  ftab.innerHTML = '&#9776; files';
+  ftab.title = 'Browse workspace files';
+  ftab.addEventListener('click', () => { filesMode=!filesMode; filesMode?showFiles():showChat(); renderCellTabs(); });
+  cellTabsEl.appendChild(ftab);
+}
+
+function showFiles() {
+  out.classList.add('hidden');
+  inputArea.classList.add('hidden');
+  fileBrowser.classList.add('active');
+  fbNavigate('');
+}
+function showChat() {
+  fileBrowser.classList.remove('active');
+  out.classList.remove('hidden');
+  inputArea.classList.remove('hidden');
+}
+
+// ── File browser logic ──────────────────────────
+const fbListEl = document.getElementById('fb-list');
+const fbPathEl = document.getElementById('fb-path');
+const fbPreviewEl = document.getElementById('fb-preview');
+let fbCurrentPath = '';
+let fbSelectedFile = null;
+
+async function fbNavigate(path) {
+  fbCurrentPath = path;
+  fbSelectedFile = null;
+  fbPreviewEl.innerHTML = '<span style="color:#333">select a file</span>';
+  fbPreviewEl.classList.add('empty');
+
+  // Render breadcrumb
+  const parts = path ? path.split('/') : [];
+  let bc = '<span onclick="fbNavigate(\'\')">workspace</span>';
+  let cumPath = '';
+  parts.forEach((p,i) => {
+    cumPath += (i>0?'/':'') + p;
+    const cp = cumPath;
+    bc += `<span class="sep">/</span><span onclick="fbNavigate('${cp}')">${p}</span>`;
+  });
+  fbPathEl.innerHTML = bc;
+
+  // Fetch directory
+  try {
+    const url = path ? `/ls/${path}` : '/ls';
+    const r = await fetch(url);
+    if (!r.ok) { fbListEl.innerHTML = '<div class="fb-row" style="color:#e74c3c">error loading</div>'; return; }
+    const items = await r.json();
+
+    let html = '';
+    // Parent directory
+    if (path) {
+      const parent = path.includes('/') ? path.substring(0, path.lastIndexOf('/')) : '';
+      html += `<div class="fb-row fb-dir" onclick="fbNavigate('${parent}')">
+        <span class="fb-icon">&#8617;</span><span class="fb-name">..</span><span class="fb-size"></span><span class="fb-ext"></span>
+      </div>`;
+    }
+
+    items.forEach(item => {
+      const icon = item.is_dir ? '&#128193;' : fbFileIcon(item.ext||'');
+      const size = item.is_dir ? '' : fbFormatSize(item.size);
+      const cls = item.is_dir ? 'fb-dir' : 'fb-file';
+      const click = item.is_dir
+        ? `onclick="fbNavigate('${item.path}')"`
+        : `onclick="fbSelect('${item.path}','${item.ext||''}',${item.size})"`;
+      html += `<div class="fb-row ${cls}" ${click}>
+        <span class="fb-icon">${icon}</span>
+        <span class="fb-name">${escapeHtml(item.name)}</span>
+        <span class="fb-size">${size}</span>
+        <span class="fb-ext">${(item.ext||'').replace('.','')}</span>
+      </div>`;
+    });
+
+    if (items.length === 0) html = '<div class="fb-row" style="color:#333">(empty)</div>';
+    fbListEl.innerHTML = html;
+  } catch(e) {
+    fbListEl.innerHTML = `<div class="fb-row" style="color:#e74c3c">${e.message}</div>`;
+  }
+}
+
+async function fbSelect(path, ext, size) {
+  // Highlight
+  fbListEl.querySelectorAll('.fb-row').forEach(r=>r.classList.remove('selected'));
+  event.currentTarget.classList.add('selected');
+  fbSelectedFile = path;
+  fbPreviewEl.classList.remove('empty');
+
+  const url = `/f/${path}`;
+  const imgExts = ['.png','.jpg','.jpeg','.gif','.svg','.webp','.ico','.bmp'];
+  const textExts = ['.txt','.md','.py','.js','.html','.css','.json','.yaml','.yml','.sh','.csv','.xml','.toml','.jsonl','.log'];
+
+  if (imgExts.includes(ext)) {
+    fbPreviewEl.innerHTML = `<img class="fb-img" src="${url}" alt="${path}">
+      <div class="fb-info">${path} — ${fbFormatSize(size)}</div>
+      <a class="fb-dl" href="${url}" target="_blank">open in new tab &#8599;</a>`;
+  } else if (textExts.includes(ext)) {
+    try {
+      const r = await fetch(url);
+      const text = await r.text();
+      const preview = text.length > 5000 ? text.substring(0,5000) + '\n...(truncated)' : text;
+      fbPreviewEl.innerHTML = `<div class="fb-text">${escapeHtml(preview)}</div>
+        <div class="fb-info">${path} — ${fbFormatSize(size)}</div>
+        <a class="fb-dl" href="${url}" target="_blank">open in new tab &#8599;</a>`;
+    } catch(e) {
+      fbPreviewEl.innerHTML = `<div style="color:#e74c3c">error loading preview</div>`;
+    }
+  } else if (ext === '.pdf') {
+    fbPreviewEl.innerHTML = `<iframe src="${url}" style="width:100%;flex:1;border:1px solid #1a1a1a;background:#fff;min-height:400px;"></iframe>
+      <div class="fb-info">${path} — ${fbFormatSize(size)}</div>
+      <a class="fb-dl" href="${url}" target="_blank">open in new tab &#8599;</a>`;
+  } else {
+    fbPreviewEl.innerHTML = `<div style="color:#555;font-size:13px;">
+      <div style="margin-bottom:8px;">${escapeHtml(path)}</div>
+      <div>${fbFormatSize(size)}</div>
+      <a class="fb-dl" href="${url}" target="_blank" download>download &#8595;</a>
+    </div>`;
+  }
+}
+
+function fbFileIcon(ext) {
+  const icons = {'.py':'&#128013;','.js':'&#9889;','.html':'&#127760;','.css':'&#127912;','.json':'{}','.md':'&#9997;','.txt':'&#128196;','.pdf':'&#128220;','.png':'&#127748;','.jpg':'&#127748;','.yaml':'&#9881;','.yml':'&#9881;'};
+  return icons[ext] || '&#128196;';
+}
+
+function fbFormatSize(bytes) {
+  if (bytes < 1024) return bytes + 'b';
+  if (bytes < 1024*1024) return (bytes/1024).toFixed(1) + 'k';
+  return (bytes/(1024*1024)).toFixed(1) + 'M';
+}
+
+function switchCell(cellId) {
+  if (cellId === currentCell) return;
+  // Save current cell
+  cellConvs[currentCell] = convId;
+  cellLogs[currentCell] = chatLog;
+  lsSet('water_cell_convs', cellConvs);
+  lsSet('water_cell_logs', cellLogs);
+
+  // Switch
+  currentCell = cellId;
+  lsSet('water_cell', currentCell);
+
+  // Restore — simple, just localStorage
+  convId = cellConvs[cellId] || null;
+  chatLog = cellLogs[cellId] || [];
+  lsSet('water_conv_id', convId);
+  lsSet('water_chatlog', chatLog);
+
+  // Render
+  renderCellTabs();
+  updateModelDisplay();
+  stCtx.textContent = 'ctx: —';
+  stCtx.style.color = '#7a8a9e';
+  restoreChatLog();
+}
+
+function _serverMsgsToChatLog(msgs) {
+  // Convert server messages to chatLog format [{user, reply, tools}]
+  const log = [];
+  let current = null;
+  for (const m of msgs) {
+    if (m.role === 'user') {
+      if (current) log.push(current);
+      current = {user: m.content || '', reply: '', tools: []};
+    } else if (m.role === 'assistant' && current) {
+      if (m.content) current.reply = m.content;
+      if (m.tool_calls) {
+        m.tool_calls.forEach(tc => {
+          const args = JSON.parse(tc.function?.arguments || '{}');
+          const argsStr = Object.entries(args).map(([k,v])=>`${k}=${JSON.stringify(v).slice(0,30)}`).join(', ');
+          current.tools.push(`${tc.function?.name}(${argsStr})`);
+        });
+      }
+    }
+  }
+  if (current) log.push(current);
+  return log;
+}
+
+
+function restoreChatLog() {
+  out.innerHTML = '';
+  if (!chatLog || chatLog.length === 0) {
+    addSys(`${currentCell} — ready`);
+    addSys('\u00a0');
+    return;
+  }
+  chatLog.forEach(entry => {
+    const block = document.createElement('div');
+    block.className = 'block';
+    let html = `<div class="user-msg">&gt; ${escapeHtml(entry.user)}</div>`;
+    if (entry.tools) entry.tools.forEach(t => { html += `<div class="tool-line tool-done"><span class="check">✓</span> ${escapeHtml(t)}</div>`; });
+    html += `<div class="cell-msg">${renderMarkdownStr(entry.reply||'')}</div>`;
+    block.innerHTML = html;
+    out.appendChild(block);
+  });
+  scroll();
+}
+
+function escapeHtml(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function renderMarkdownStr(text) {
+  if (typeof marked !== 'undefined' && typeof DOMPurify !== 'undefined') {
+    return DOMPurify.sanitize(marked.parse(text));
+  }
+  return escapeHtml(text);
+}
+
+loadCells();
+
 const MODELS = [
   {id:'google/gemini-3-flash-preview', name:'Gemini 3 Flash', ctx:'1M', default:true},
   {id:'minimax/minimax-m2.5', name:'MiniMax M2.5', ctx:'196k'},
@@ -136,6 +423,8 @@ const MODELS = [
 const COMMANDS = [
   {cmd:'/clear', desc:'Start new conversation'},
   {cmd:'/compact', desc:'Trim chat log to last 10'},
+  {cmd:'/cell', desc:'Switch active cell agent'},
+  {cmd:'/cells', desc:'List available cells'},
   {cmd:'/model', desc:'Switch LLM model'},
   {cmd:'/models', desc:'List available models'},
   {cmd:'/memory', desc:'Show saved memories'},
@@ -148,7 +437,17 @@ function showMenu(filter) {
   let html = '';
   menuItems = [];
 
-  if (filter.startsWith('/model ') || filter === '/model' || filter === '/models') {
+  if (filter.startsWith('/cell ') || filter === '/cell' || filter === '/cells') {
+    html += '<div class="cmd-section">Cells</div>';
+    const q = filter.replace('/cell ','').replace('/cell','').replace('/cells','').toLowerCase();
+    availableCells.forEach(c => {
+      if (!q || c.id.toLowerCase().includes(q) || c.name.toLowerCase().includes(q)) {
+        const active = currentCell === c.id ? ' ★' : '';
+        html += `<div class="cmd-item model-item" data-value="/cell ${c.id}"><span class="cmd-name">${c.name}${active}</span><span class="cmd-desc">${c.purpose.slice(0,50)}</span></div>`;
+        menuItems.push(`/cell ${c.id}`);
+      }
+    });
+  } else if (filter.startsWith('/model ') || filter === '/model' || filter === '/models') {
     html += '<div class="cmd-section">Models</div>';
     const q = filter.replace('/model ','').replace('/model','').replace('/models','').toLowerCase();
     MODELS.forEach(m => {
@@ -200,45 +499,25 @@ function selectMenuItem(idx) {
   }
 }
 
+const stCellEl = document.getElementById('st-cell');
+const stModelEl = document.getElementById('st-model');
 if (convId) stConv.textContent = convId;
 function updateModelDisplay() {
   const m = MODELS.find(m=>m.id===currentModel) || MODELS[0];
-  stConv.parentElement.innerHTML = `${m.name} &middot; <span id="st-conv">${convId||'no conversation'}</span>`;
+  stCellEl.textContent = currentCell || 'water';
+  stModelEl.textContent = m.name;
+  stConv.textContent = convId || 'new';
 }
 updateModelDisplay();
 
-// Restore chat on load
+// Restore chat on load — use per-cell data
 window.addEventListener('DOMContentLoaded', () => {
-  if (!chatLog.length) {
-    addSys('Water Container v0.2.0');
-    addSys('Type anything. I\'ll become what you need.');
-    addSys('\u00a0');
-  } else {
-    chatLog.forEach(entry => {
-      const block = document.createElement('div');
-      block.className = 'block';
-      if (entry.user) {
-        const u = document.createElement('div'); u.className='user-msg'; u.textContent='> '+entry.user; block.appendChild(u);
-      }
-      if (entry.tools && entry.tools.length) {
-        entry.tools.forEach(t => {
-          const tl = document.createElement('div'); tl.className='tool-line tool-done';
-          tl.innerHTML = '<span class="check">✓</span> ' + t;
-          block.appendChild(tl);
-        });
-      }
-      if (entry.reply) {
-        const c = document.createElement('div'); c.className='cell-msg';
-        renderMarkdown(c, entry.reply);
-        block.appendChild(c);
-      }
-      const actions = document.createElement('div'); actions.className='block-actions';
-      actions.innerHTML='<button onclick="copyBlock(this)">copy</button>';
-      block.appendChild(actions);
-      out.appendChild(block);
-    });
-    scroll();
+  if (cellLogs[currentCell]) {
+    chatLog = cellLogs[currentCell];
+    convId = cellConvs[currentCell] || convId;
   }
+  updateModelDisplay();
+  restoreChatLog();
 });
 
 inp.addEventListener('input', () => {
@@ -283,10 +562,15 @@ async function send() {
 
   // Handle slash commands
   if (text === '/clear') {
-    inp.value=''; convId=null; chatLog=[]; out.innerHTML='';
-    lsRemove('water_conv_id'); lsRemove('water_chatlog');
-    addSys('Water Container v0.2.0'); addSys('New conversation started.'); addSys('\u00a0');
-    stConv.textContent='no conversation';
+    inp.value=''; convId=null; chatLog=[];
+    cellLogs[currentCell]=[]; cellConvs[currentCell]=null;
+    // Clear ALL storage for this cell
+    lsSet('water_cell_logs',cellLogs); lsSet('water_cell_convs',cellConvs);
+    lsSet('water_conv_id',null); lsSet('water_chatlog',[]);
+    // Clear screen
+    out.innerHTML='';
+    addSys(`${currentCell} — new conversation`);
+    stConv.textContent='new';
     return;
   }
   if (text === '/compact') {
@@ -321,11 +605,34 @@ async function send() {
     return;
   }
   if (text === '/memory') {
-    inp.value=''; inp.disabled=true;
-    const url = `/stream?message=${encodeURIComponent('recall()')}${convId?'&conversation_id='+convId:''}${currentModel?'&model='+encodeURIComponent(currentModel):''}`;
-    // Just ask the cell to recall memories
+    inp.value='';
     inp.value = 'What do you remember about me? Use the recall tool.';
     send(); return;
+  }
+  if (text.startsWith('/cell ')) {
+    inp.value='';
+    const cellId = text.slice(6).trim();
+    const found = availableCells.find(c=>c.id===cellId);
+    if (found) {
+      currentCell = found.id;
+      lsSet('water_cell', currentCell);
+      convId = null; lsSet('water_conv_id', null); // new conv for new cell
+      updateModelDisplay();
+      addSys(`Switched to cell: ${found.name} (${found.id}) — ${found.purpose.slice(0,60)}`);
+    } else {
+      addSys(`Unknown cell: ${cellId}. Type /cells to see available.`);
+    }
+    return;
+  }
+  if (text === '/cells') {
+    inp.value='';
+    addSys('Available cells:');
+    availableCells.forEach(c => {
+      const mark = c.id === currentCell ? ' ★ (active)' : '';
+      addSys(`  ${c.id}: ${c.purpose.slice(0,60)}${mark}`);
+    });
+    addSys('Use /cell <id> to switch.');
+    return;
   }
 
   cmdHistory.unshift(text); histIdx=-1;
@@ -343,12 +650,12 @@ async function send() {
   const logEntry = {user: text, tools: [], reply: ''};
 
   try {
-    const url=`/stream?message=${encodeURIComponent(text)}${convId?'&conversation_id='+convId:''}${currentModel?'&model='+encodeURIComponent(currentModel):''}`;
+    const url=`/stream?message=${encodeURIComponent(text)}${convId?'&conversation_id='+convId:''}${currentModel?'&model='+encodeURIComponent(currentModel):''}${currentCell?'&cell='+encodeURIComponent(currentCell):''}`;
     const source = new EventSource(url);
     source.onmessage = (e) => {
       if(e.data==='[DONE]'){source.close();finish();return;}
       const ev=JSON.parse(e.data);
-      if(ev.type==='conversation_id'){convId=ev.conversation_id;stConv.textContent=convId;lsSet('water_conv_id',convId);}
+      if(ev.type==='conversation_id'){convId=ev.conversation_id;stConv.textContent=convId;lsSet('water_conv_id',convId);cellConvs[currentCell]=convId;lsSet('water_cell_convs',cellConvs);}
       else if(ev.type==='token'){fullText+=ev.content;renderMarkdown(cellDiv,fullText);scroll();}
       else if(ev.type==='action'){
         const toolEl=document.createElement('div');toolEl.className='tool-line';
@@ -374,10 +681,14 @@ async function send() {
     cellDiv.classList.remove('streaming');
     const actions=document.createElement('div');actions.className='block-actions';actions.innerHTML='<button onclick="copyBlock(this)">copy</button>';block.appendChild(actions);
     out.appendChild(document.createElement('div'));
-    // Save to chatLog
+    // Save to chatLog (per-cell)
     logEntry.tools=toolNames; logEntry.reply=fullText;
     chatLog.push(logEntry);
     if(chatLog.length>100) chatLog=chatLog.slice(-100);
+    cellLogs[currentCell] = chatLog;
+    cellConvs[currentCell] = convId;
+    lsSet('water_cell_logs', cellLogs);
+    lsSet('water_cell_convs', cellConvs);
     lsSet('water_chatlog',chatLog);
     inp.disabled=false;inp.focus();scroll();
   }

@@ -26,6 +26,7 @@ def init():
     conn.executescript("""
         CREATE TABLE IF NOT EXISTS conversations (
             id TEXT PRIMARY KEY,
+            cell_id TEXT DEFAULT 'water',
             created_at TEXT NOT NULL
         );
 
@@ -60,16 +61,29 @@ def init():
 
 # ── Conversations ────────────────────────────────────────────
 
-def create_conversation() -> str:
+def create_conversation(cell_id: str = "water") -> str:
     conv_id = str(uuid.uuid4())[:8]
     conn = _conn()
     conn.execute(
-        "INSERT INTO conversations (id, created_at) VALUES (?, ?)",
-        (conv_id, _now()),
+        "INSERT INTO conversations (id, cell_id, created_at) VALUES (?, ?, ?)",
+        (conv_id, cell_id, _now()),
     )
     conn.commit()
     conn.close()
     return conv_id
+
+
+def get_cell_conversations(cell_id: str, limit: int = 10) -> list[dict]:
+    """Get recent conversations for a specific cell."""
+    conn = _conn()
+    rows = conn.execute(
+        """SELECT c.id, c.created_at,
+           (SELECT content FROM messages WHERE conversation_id = c.id AND role = 'user' ORDER BY id LIMIT 1) as first_msg
+           FROM conversations c WHERE c.cell_id = ? ORDER BY c.created_at DESC LIMIT ?""",
+        (cell_id, limit),
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
 
 
 def save_message(conversation_id: str, role: str, content: str | None = None,
@@ -107,14 +121,18 @@ def get_messages(conversation_id: str, limit: int = 50) -> list[dict]:
 
 def list_conversations(limit: int = 20) -> list[dict]:
     conn = _conn()
-    rows = conn.execute(
-        """SELECT c.id, c.created_at,
-           (SELECT content FROM messages WHERE conversation_id = c.id AND role = 'user' ORDER BY id LIMIT 1) as first_msg
-           FROM conversations c ORDER BY c.created_at DESC LIMIT ?""",
-        (limit,),
-    ).fetchall()
-    conn.close()
-    return [dict(r) for r in rows]
+    try:
+        rows = conn.execute(
+            """SELECT c.id, c.created_at,
+               (SELECT content FROM messages WHERE conversation_id = c.id AND role = 'user' ORDER BY id LIMIT 1) as first_msg
+               FROM conversations c ORDER BY c.created_at DESC LIMIT ?""",
+            (limit,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+    except Exception:
+        return []
+    finally:
+        conn.close()
 
 
 # ── Tool log ─────────────────────────────────────────────────

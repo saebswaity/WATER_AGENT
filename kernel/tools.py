@@ -337,6 +337,50 @@ async def tool_web_fetch(url: str) -> str:
         return f"Error fetching {url}: {e}"
 
 
+# ── Sub-agent tool ────────────────────────────────────────────
+
+async def tool_create_agent(task: str, tools_list: list[str] | None = None, budget: int = 10, cell_id: str = "sub") -> str:
+    """Spawn a sub-agent to do a task. It runs, does the work, returns the result. Like a function call."""
+    from kernel import agent
+
+    # Build a temporary cell config for the sub-agent
+    sub_cell = {
+        "name": f"sub-{cell_id}",
+        "version": "0.1.0",
+        "purpose": task,
+        "_id": f"sub-{cell_id}",
+        "llm": {
+            "base_url": "https://openrouter.ai/api/v1",
+            "model": "google/gemini-3-flash-preview",
+            "max_tokens": 4000,
+            "temperature": 0.2,
+        },
+    }
+    if tools_list:
+        sub_cell["tools"] = tools_list
+
+    logger.info(f"SUB-AGENT spawned: purpose='{task[:60]}', budget={budget}, tools={tools_list}")
+
+    try:
+        # Run the sub-agent with the task as its message
+        # Use a fresh conversation, limited tool calls via budget
+        result = await agent.run(
+            message=task,
+            cell_id=f"sub-{cell_id}",
+            _cell_override=sub_cell,
+            _max_tools=budget,
+        )
+        reply = result.get("reply", "(no response)")
+        actions = result.get("actions", [])
+        actions_str = "\n".join(f"  - {a}" for a in actions) if actions else "  (none)"
+
+        logger.info(f"SUB-AGENT done: {len(actions)} actions, reply={reply[:60]}")
+        return f"Sub-agent completed.\nActions:\n{actions_str}\n\nResult:\n{reply}"
+    except Exception as e:
+        logger.error(f"SUB-AGENT error: {e}")
+        return f"Sub-agent failed: {e}"
+
+
 # ── Tool schemas for LLM ────────────────────────────────────
 
 CORE_TOOLS = [
@@ -424,6 +468,15 @@ CORE_TOOLS = [
             "topic": {"type": "string", "description": "Topic to forget"},
         }},
     }},
+    {"type": "function", "function": {
+        "name": "create_agent",
+        "description": "Spawn a sub-agent to do a task in parallel. The sub-agent runs, does the work using its tools, and returns the result. Like a function call but the function is an LLM. Use for: research tasks, building pages, any work you want to delegate.",
+        "parameters": {"type": "object", "required": ["task"], "properties": {
+            "task": {"type": "string", "description": "What the sub-agent should do (be specific and clear)"},
+            "tools": {"type": "array", "items": {"type": "string"}, "description": "Tools the sub-agent can use (default: read, write, search, web_search, web_fetch)", "default": ["read", "write", "search", "web_search", "web_fetch"]},
+            "budget": {"type": "integer", "description": "Max tool calls the sub-agent can make (default: 10)", "default": 10},
+        }},
+    }},
 ]
 
 
@@ -483,6 +536,8 @@ async def execute(name: str, args: dict) -> str:
     # Async tools
     if name == "web_fetch":
         return await tool_web_fetch(args["url"])
+    if name == "create_agent":
+        return await tool_create_agent(args["task"], args.get("tools"), args.get("budget", 10))
 
     # Sync core tools
     if name in TOOL_REGISTRY:

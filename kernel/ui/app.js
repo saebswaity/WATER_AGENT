@@ -284,6 +284,112 @@ fileInput.addEventListener('change',async()=>{
   fileInput.value='';
 });
 
+// ── Components ────────────────────────────────────
+
+function formatArgs(args){
+  return Object.entries(args||{}).map(([k,v])=>{
+    const s=JSON.stringify(v);
+    return `${k}=${s.length>80?s.slice(0,77)+'...':s}`;
+  }).join(', ');
+}
+
+function renderToolLine(ev, container, cellDiv, toolTimers){
+  cellDiv.classList.remove('streaming');
+  const toolEl=document.createElement('div');toolEl.className='tool-line expandable';
+  const toolId='tool-'+ev.index;toolEl.id=toolId;
+  const label=`${ev.tool}(${formatArgs(ev.args)})`;
+  toolEl.innerHTML=`<span class="spinner">${spin[0]}</span> <span class="tool-label">${escapeHtml(label)}</span> <span class="elapsed">0.0s</span>`;
+  // Result area (hidden until populated)
+  const resultArea=document.createElement('div');resultArea.className='tool-result hidden';resultArea.id=toolId+'-result';
+  toolEl.appendChild(resultArea);
+  // Click to expand/collapse
+  toolEl.addEventListener('click',(e)=>{
+    if(e.target.closest('.tool-result'))return;
+    resultArea.classList.toggle('hidden');scroll();
+  });
+  container.insertBefore(toolEl,cellDiv);
+  let frame=0;const start=performance.now();
+  toolTimers[toolId]=setInterval(()=>{frame=(frame+1)%spin.length;const el=document.getElementById(toolId);if(!el){clearInterval(toolTimers[toolId]);return;}el.querySelector('.spinner').textContent=spin[frame];el.querySelector('.elapsed').textContent=((performance.now()-start)/1000).toFixed(1)+'s';},80);
+  scroll();
+  return label;
+}
+
+function renderToolDone(ev, toolTimers){
+  const toolId='tool-'+ev.index;
+  if(toolTimers[toolId]){clearInterval(toolTimers[toolId]);delete toolTimers[toolId];}
+  const el=document.getElementById(toolId);
+  if(el){el.classList.add('tool-done');el.querySelector('.spinner').innerHTML='<span class="check">✓</span>';}
+}
+
+function renderToolResult(ev){
+  const toolId='tool-'+ev.index;
+  const resultArea=document.getElementById(toolId+'-result');
+  if(!resultArea)return;
+  const preview=escapeHtml(ev.result||'').split('\n').slice(0,3).join('\n');
+  const full=escapeHtml(ev.result||'');
+  resultArea.innerHTML=`<pre class="tool-result-pre">${full}</pre>`;
+  if(ev.truncated)resultArea.innerHTML+=`<span class="tool-result-truncated">...truncated</span>`;
+}
+
+function renderPhaseMarker(ev, container, cellDiv){
+  const marker=document.createElement('div');marker.className='phase-marker';
+  if(ev.phase==='pure'&&ev.count>1){
+    marker.textContent=`── ${ev.count} tools (parallel) ──`;
+  }else if(ev.phase==='impure'){
+    marker.textContent=`── sequential ──`;
+  }else return;
+  container.insertBefore(marker,cellDiv);
+}
+
+function renderSubAgentStart(ev, container, cellDiv){
+  const agentBlock=document.createElement('div');
+  agentBlock.className='sub-agent-block';
+  agentBlock.id='sub-agent-'+ev.index;
+  const header=document.createElement('div');header.className='sub-agent-header';
+  header.textContent=`┌─ sub-agent: ${(ev.task||'').slice(0,60)} (budget: ${ev.budget||'?'})`;
+  agentBlock.appendChild(header);
+  const body=document.createElement('div');body.className='sub-agent-body';
+  agentBlock.appendChild(body);
+  container.insertBefore(agentBlock,cellDiv);
+  scroll();
+}
+
+function renderSubAgentEvent(ev){
+  const agentBlock=document.getElementById('sub-agent-'+ev.index);
+  if(!agentBlock)return;
+  const body=agentBlock.querySelector('.sub-agent-body');
+  if(!body)return;
+  const inner=ev.event;
+  if(inner.type==='action'){
+    const line=document.createElement('div');line.className='tool-line sub-agent-tool';
+    line.innerHTML=`<span class="check" style="color:#555">│</span> <span class="spinner">${spin[0]}</span> ${escapeHtml(inner.tool)}(${formatArgs(inner.args)})`;
+    body.appendChild(line);
+  }else if(inner.type==='tool_done'){
+    const lines=body.querySelectorAll('.sub-agent-tool:not(.tool-done)');
+    if(lines.length>0){const last=lines[lines.length-1];last.classList.add('tool-done');const sp=last.querySelector('.spinner');if(sp)sp.innerHTML='<span class="check">✓</span>';}
+  }else if(inner.type==='token'){
+    let textEl=body.querySelector('.sub-agent-text');
+    if(!textEl){textEl=document.createElement('div');textEl.className='sub-agent-text';body.appendChild(textEl);}
+    textEl.textContent+=inner.content;
+  }
+  scroll();
+}
+
+function renderSubAgentDone(ev){
+  const agentBlock=document.getElementById('sub-agent-'+ev.index);
+  if(!agentBlock){return;}
+  const footer=document.createElement('div');footer.className='sub-agent-footer';
+  footer.textContent='└──────────────────────────────────';
+  agentBlock.appendChild(footer);
+  // Make collapsible
+  agentBlock.classList.add('sub-agent-done');
+  const header=agentBlock.querySelector('.sub-agent-header');
+  if(header){header.style.cursor='pointer';header.addEventListener('click',()=>{
+    agentBlock.querySelector('.sub-agent-body').classList.toggle('hidden');
+    agentBlock.querySelector('.sub-agent-footer').classList.toggle('hidden');
+  });}
+}
+
 // ── Chat send ─────────────────────────────────────
 async function send(){
   const text=inp.value.trim();if(!text)return;
@@ -318,7 +424,7 @@ async function send(){
   out.appendChild(block);scroll();
 
   let fullText='',toolTimers={},toolNames=[];
-  let renderPending=false;  // throttle markdown rendering
+  let renderPending=false;
   const logEntry={user:text,tools:[],reply:''};
 
   function throttledRender(){
@@ -333,40 +439,98 @@ async function send(){
     source.onmessage=(e)=>{
       if(e.data==='[DONE]'){source.close();finish();return;}
       try{var ev=JSON.parse(e.data);}catch(err){return;}
-      if(ev.type==='conversation_id'){convId=ev.conversation_id;stConv.textContent=convId;lsSet('water_conv_id',convId);cellConvs[currentCell]=convId;lsSet('water_cell_convs',cellConvs);}
-      else if(ev.type==='token'){
-        // Re-add streaming cursor if it was removed for tools
-        if(!cellDiv.classList.contains('streaming'))cellDiv.classList.add('streaming');
-        fullText+=ev.content;throttledRender();
+      console.log('[sse]',performance.now().toFixed(0),ev.type,ev.index||'');
+      try{
+        if(ev.type==='conversation_id'){
+          convId=ev.conversation_id;stConv.textContent=convId;
+          lsSet('water_conv_id',convId);cellConvs[currentCell]=convId;lsSet('water_cell_convs',cellConvs);
+        }
+        else if(ev.type==='thinking'){
+          cellDiv.classList.remove('streaming');
+          let thinkEl=block.querySelector('.thinking-line');
+          if(!thinkEl){thinkEl=document.createElement('div');thinkEl.className='thinking-line';block.insertBefore(thinkEl,cellDiv);}
+          const preview=ev.preview||[];
+          if(preview.length===0){
+            thinkEl.innerHTML=`<span class="spinner">${spin[0]}</span> thinking...`;
+          }else{
+            const lines=preview.map(p=>{
+              const name=escapeHtml(p.name||'...');
+              const args=p.args?escapeHtml(p.args):'';
+              return `<span class="think-tool">${name}</span>${args?'<span class="think-args">('+args+')</span>':''}`;
+            }).join('<br>');
+            thinkEl.innerHTML=`<span class="spinner">${spin[0]}</span> <div class="think-detail">preparing:<br>${lines}</div>`;
+          }
+          if(!thinkEl._timer){let f=0;thinkEl._timer=setInterval(()=>{f=(f+1)%spin.length;const s=thinkEl.querySelector('.spinner');if(s)s.textContent=spin[f];},80);}
+          scroll();
+        }
+        else if(ev.type==='token'){
+          if(!cellDiv.classList.contains('streaming'))cellDiv.classList.add('streaming');
+          fullText+=ev.content;throttledRender();
+        }
+        else if(ev.type==='action'){
+          // Remove thinking line when real actions start
+          const thinkEl=block.querySelector('.thinking-line');
+          if(thinkEl){if(thinkEl._timer)clearInterval(thinkEl._timer);thinkEl.remove();}
+
+          // Inline tool rendering — exactly like old working code
+          cellDiv.classList.remove('streaming');
+          const toolEl=document.createElement('div');toolEl.className='tool-line';
+          const toolId='tool-'+ev.index;toolEl.id=toolId;
+          const argsStr=Object.entries(ev.args||{}).map(([k,v])=>`${k}=${JSON.stringify(v).slice(0,60)}`).join(', ');
+          const label=`${ev.tool}(${argsStr})`;
+          toolEl.innerHTML=`<span class="spinner">${spin[0]}</span> ${escapeHtml(label)} <span class="elapsed">0.0s</span>`;
+          block.insertBefore(toolEl,cellDiv);toolNames.push(label);
+          let frame=0;const start=performance.now();
+          toolTimers[toolId]=setInterval(()=>{frame=(frame+1)%spin.length;const el=document.getElementById(toolId);if(!el){clearInterval(toolTimers[toolId]);return;}el.querySelector('.spinner').textContent=spin[frame];el.querySelector('.elapsed').textContent=((performance.now()-start)/1000).toFixed(1)+'s';},80);
+          scroll();
+        }
+        else if(ev.type==='tool_done'){
+          const toolId='tool-'+ev.index;
+          if(toolTimers[toolId]){clearInterval(toolTimers[toolId]);delete toolTimers[toolId];}
+          const el=document.getElementById(toolId);
+          if(el){el.classList.add('tool-done');el.querySelector('.spinner').innerHTML='<span class="check">✓</span>';}
+        }
+        else if(ev.type==='tool_result'){
+          const toolId='tool-'+ev.index;
+          const el=document.getElementById(toolId);
+          if(el&&ev.result){
+            const preview=document.createElement('div');preview.className='tool-result-inline';
+            preview.textContent=ev.result.slice(0,120).replace(/\n/g,' ')+(ev.result.length>120?'...':'');
+            el.after(preview);
+          }
+        }
+        else if(ev.type==='phase'){
+          if(ev.phase==='pure'&&ev.count>1){
+            const m=document.createElement('div');m.className='phase-marker';
+            m.textContent=`── ${ev.count} tools (parallel) ──`;
+            block.insertBefore(m,cellDiv);
+          }else if(ev.phase==='impure'){
+            const m=document.createElement('div');m.className='phase-marker';
+            m.textContent=`── sequential ──`;
+            block.insertBefore(m,cellDiv);
+          }
+        }
+        else if(ev.type==='sub_agent_start'){
+          renderSubAgentStart(ev,block,cellDiv);
+        }
+        else if(ev.type==='sub_agent_event'){
+          renderSubAgentEvent(ev);
+        }
+        else if(ev.type==='context'){updateCtx(ev);}
+        else if(ev.type==='done'){source.close();finish();}
+        else if(ev.type==='error'){source.close();fullText+='\nerror: '+ev.content;renderMarkdown(cellDiv,fullText);finish();}
+      }catch(renderErr){
+        console.error('SSE event error:',ev.type,renderErr);
+        addSys('⚠ UI error: '+renderErr.message+' (event: '+ev.type+')');
       }
-      else if(ev.type==='action'){
-        // Hide empty streaming cursor when tools start
-        cellDiv.classList.remove('streaming');
-        const toolEl=document.createElement('div');toolEl.className='tool-line';
-        const toolId='tool-'+ev.index;toolEl.id=toolId;
-        const argsStr=Object.entries(ev.args||{}).map(([k,v])=>`${k}=${JSON.stringify(v).slice(0,30)}`).join(', ');
-        const label=`${ev.tool}(${argsStr})`;
-        toolEl.innerHTML=`<span class="spinner">${spin[0]}</span> ${label} <span class="elapsed">0.0s</span>`;
-        block.insertBefore(toolEl,cellDiv);toolNames.push(label);
-        let frame=0;const start=performance.now();
-        toolTimers[toolId]=setInterval(()=>{frame=(frame+1)%spin.length;const el=document.getElementById(toolId);if(!el){clearInterval(toolTimers[toolId]);return;}el.querySelector('.spinner').textContent=spin[frame];el.querySelector('.elapsed').textContent=((performance.now()-start)/1000).toFixed(1)+'s';},80);
-        scroll();
-      }
-      else if(ev.type==='tool_done'){
-        const toolId='tool-'+ev.index;
-        if(toolTimers[toolId]){clearInterval(toolTimers[toolId]);delete toolTimers[toolId];}
-        const el=document.getElementById(toolId);
-        if(el){el.classList.add('tool-done');el.querySelector('.spinner').innerHTML='<span class="check">✓</span>';}
-      }
-      else if(ev.type==='context'){updateCtx(ev);}
-      else if(ev.type==='done'){source.close();finish();}
-      else if(ev.type==='error'){source.close();fullText+='\nerror: '+ev.content;renderMarkdown(cellDiv,fullText);finish();}
     };
     source.onerror=()=>{source.close();if(fullText)fullText+='\n\n[connection lost]';else cellDiv.textContent='(connection error)';finish();};
   }catch(e){cellDiv.textContent='error: '+e.message;finish();}
 
   function finish(){
     for(const[id,timer]of Object.entries(toolTimers)){clearInterval(timer);const el=document.getElementById(id);if(el){el.classList.add('tool-done');el.querySelector('.spinner').innerHTML='<span class="check">✓</span>';}}
+    // Close any open sub-agent blocks
+    block.querySelectorAll('.sub-agent-block:not(.sub-agent-done)').forEach(ab=>{renderSubAgentDone({index:ab.id.replace('sub-agent-','')});});
     cellDiv.classList.remove('streaming');
     const actions=document.createElement('div');actions.className='block-actions';actions.innerHTML='<button onclick="copyBlock(this)">copy</button>';block.appendChild(actions);
     out.appendChild(document.createElement('div'));
@@ -409,6 +573,7 @@ document.addEventListener('keydown',e=>{
 });
 
 // ── Init ──────────────────────────────────────────
+console.log('[water-ui] app.js v3 loaded');
 loadCells();
 updateModelDisplay();
 if(convId)stConv.textContent=convId;

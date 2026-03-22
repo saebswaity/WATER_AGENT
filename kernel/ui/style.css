@@ -46,9 +46,34 @@ code[class*="language-"]{font-family:inherit;text-shadow:none;}
 .tool-done{color:#98c379;}
 .tool-done .check{color:#16c60c;}
 
+/* ── Tool result preview ───────────────────────── */
+.tool-result-inline{color:#444;font-size:11px;margin:0 0 2px 20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:90%;}
+
+/* ── Phase markers ─────────────────────────────── */
+.phase-marker{color:#333;font-size:11px;margin:6px 0 2px;letter-spacing:0.5px;user-select:none;}
+
+/* ── Sub-agent blocks ──────────────────────────── */
+.sub-agent-block{margin:4px 0 4px 8px;border-left:2px solid #333;padding-left:10px;}
+.sub-agent-block.sub-agent-done{border-left-color:#98c379;}
+.sub-agent-header{color:#e5c07b;font-size:12px;margin-bottom:2px;cursor:default;}
+.sub-agent-body{}
+.sub-agent-body.hidden{display:none;}
+.sub-agent-footer{color:#333;font-size:11px;margin-top:2px;}
+.sub-agent-footer.hidden{display:none;}
+.sub-agent-tool{font-size:12px;margin:1px 0;color:#16c60c;}
+.sub-agent-tool.tool-done{color:#7a9a7e;}
+.sub-agent-text{color:#888;font-size:12px;margin:4px 0;white-space:pre-wrap;max-height:150px;overflow-y:auto;}
+
 .sys{color:#7a8a9e;font-size:13px;min-height:14px;}
 .streaming::after{content:'▋';color:#a78bfa;animation:blink 1s infinite;}
-.streaming:empty::after{content:'thinking...';color:#555;font-size:12px;font-style:italic;animation:none;}
+.streaming:empty::after{content:'thinking...';color:#7a8a9e;font-size:12px;font-style:italic;animation:none;}
+
+/* ── Thinking indicator ────────────────────────── */
+.thinking-line{color:#e5c07b;font-size:13px;margin:4px 0;display:flex;align-items:flex-start;gap:6px;}
+.thinking-line .spinner{display:inline-block;width:12px;text-align:center;flex-shrink:0;padding-top:1px;}
+.think-detail{line-height:1.5;}
+.think-tool{color:#a78bfa;font-weight:bold;}
+.think-args{color:#555;font-size:11px;word-break:break-all;}
 @keyframes blink{0%,49%{opacity:1;}50%,100%{opacity:0.3;}}
 
 /* ── Input area ────────────────────────────────── */

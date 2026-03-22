@@ -14,6 +14,7 @@ Endpoints:
 """
 
 import json
+import asyncio
 import logging
 import subprocess
 from pathlib import Path
@@ -78,14 +79,14 @@ async def root():
 
 @app.get("/ui/{path:path}")
 async def serve_ui_asset(path: str):
-    """Serve kernel UI assets (CSS, JS)."""
+    """Serve kernel UI assets (CSS, JS). No-cache so dev changes show immediately."""
     ui_dir = PROJECT_ROOT / "kernel" / "ui"
     file_path = (ui_dir / path).resolve()
     if not str(file_path).startswith(str(ui_dir.resolve())):
         return JSONResponse(status_code=403, content={"error": "forbidden"})
     if not file_path.exists() or not file_path.is_file():
         return JSONResponse(status_code=404, content={"error": "not found"})
-    return FileResponse(file_path)
+    return FileResponse(file_path, headers={"Cache-Control": "no-cache"})
 
 
 # ── Chat (JSON) ──────────────────────────────────────────────
@@ -120,9 +121,18 @@ async def stream(request: Request):
     async def event_stream():
         async for event in agent.run_stream(message, conversation_id, model_override=model, cell_id=cell_id):
             yield f"data: {json.dumps(event)}\n\n"
+            # Action events need a real delay so the spinner renders before tool_done arrives
+            if event.get("type") == "action":
+                await asyncio.sleep(0.08)
+            else:
+                await asyncio.sleep(0)
         yield "data: [DONE]\n\n"
 
-    return StreamingResponse(event_stream(), media_type="text/event-stream")
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 

@@ -423,6 +423,7 @@ async def run_stream(message: str, conversation_id: str | None = None,
 
             full_content = ""
             tool_calls_map = {}
+            thinking_emitted = False
 
             async with stream_ctx as resp:
                 if resp.status_code != 200:
@@ -450,6 +451,11 @@ async def run_stream(message: str, conversation_id: str | None = None,
                         yield {"type": "token", "content": delta["content"]}
 
                     if delta.get("tool_calls"):
+                        # Emit thinking event on first tool call chunk
+                        if not thinking_emitted:
+                            thinking_emitted = True
+                            yield {"type": "thinking", "tools": [], "args": {}}
+
                         for tc in delta["tool_calls"]:
                             idx = tc.get("index", 0)
                             if idx not in tool_calls_map:
@@ -461,6 +467,17 @@ async def run_stream(message: str, conversation_id: str | None = None,
                                 tool_calls_map[idx]["function"]["name"] = fn["name"]
                             if fn.get("arguments"):
                                 tool_calls_map[idx]["function"]["arguments"] += fn["arguments"]
+
+                        # Stream current state of tool calls being built
+                        preview = []
+                        for i in sorted(tool_calls_map.keys()):
+                            tc_data = tool_calls_map[i]["function"]
+                            name = tc_data["name"] or "..."
+                            args_raw = tc_data["arguments"]
+                            # Show truncated args preview as they stream in
+                            args_preview = args_raw[:60] + ("..." if len(args_raw) > 60 else "")
+                            preview.append({"name": name, "args": args_preview})
+                        yield {"type": "thinking", "tools": [p["name"] for p in preview], "preview": preview}
 
             if not tool_calls_map:
                 if full_content:
@@ -487,18 +504,24 @@ async def run_stream(message: str, conversation_id: str | None = None,
                 uid = f"{tool_round}-{idx}"
                 parsed_calls.append((tc, fn_name, fn_args, uid))
                 yield {"type": "action", "tool": fn_name, "args": fn_args, "index": uid}
+                await asyncio.sleep(0)  # flush action event to client before execution
 
             # Three-phase execution with streaming tool_done events
             allowed_names = {t["function"]["name"] for t in all_tools_list}
 
-            # Partition: pure vs impure
-            pure_calls = [(tc, fn, fa, uid) for tc, fn, fa, uid in parsed_calls if tools.is_pure(fn)]
+            # Partition: pure vs impure, and separate create_agent for special handling
+            agent_calls = [(tc, fn, fa, uid) for tc, fn, fa, uid in parsed_calls
+                           if fn == "create_agent" and tools.is_pure(fn)]
+            regular_pure = [(tc, fn, fa, uid) for tc, fn, fa, uid in parsed_calls
+                            if tools.is_pure(fn) and fn != "create_agent"]
             impure_calls = [(tc, fn, fa, uid) for tc, fn, fa, uid in parsed_calls if not tools.is_pure(fn)]
 
             all_results = {}  # uid -> (tc, fn_name, fn_args, result)
 
-            # Phase 1: pmap — pure tools concurrently, yield tool_done as each finishes
-            if pure_calls:
+            # Phase 1a: pmap — regular pure tools concurrently
+            if regular_pure:
+                yield {"type": "phase", "phase": "pure", "count": len(regular_pure)}
+
                 async def _exec_pure(tc, fn_name, fn_args, uid):
                     if fn_name not in allowed_names:
                         return tc, fn_name, fn_args, uid, f"Error: tool '{fn_name}' is not available."
@@ -507,14 +530,77 @@ async def run_stream(message: str, conversation_id: str | None = None,
                         result = result[:4000] + "\n...(truncated)"
                     return tc, fn_name, fn_args, uid, result
 
-                tasks = [asyncio.create_task(_exec_pure(tc, fn, fa, uid)) for tc, fn, fa, uid in pure_calls]
+                tasks = [asyncio.create_task(_exec_pure(tc, fn, fa, uid)) for tc, fn, fa, uid in regular_pure]
                 for coro in asyncio.as_completed(tasks):
                     tc, fn_name, fn_args, uid, result = await coro
                     memory.log_tool(conversation_id, fn_name, fn_args, result)
                     yield {"type": "tool_done", "index": uid, "tool": fn_name}
+                    yield {"type": "tool_result", "index": uid, "tool": fn_name,
+                           "result": result[:500], "truncated": len(result) > 500}
                     all_results[uid] = (tc, fn_name, fn_args, result)
 
+            # Phase 1b: create_agent calls — run with event forwarding
+            for tc, fn_name, fn_args, uid in agent_calls:
+                if fn_name not in allowed_names:
+                    result = f"Error: tool '{fn_name}' is not available."
+                    all_results[uid] = (tc, fn_name, fn_args, result)
+                    yield {"type": "tool_done", "index": uid, "tool": fn_name}
+                    continue
+
+                yield {"type": "sub_agent_start", "index": uid,
+                       "task": fn_args.get("task", ""), "budget": fn_args.get("budget", 10)}
+
+                collected_events = []
+                async def _collect_event(ev, _uid=uid):
+                    collected_events.append(ev)
+
+                sub_cell = {
+                    "name": f"sub-agent",
+                    "version": "0.1.0",
+                    "purpose": fn_args.get("task", ""),
+                    "_id": f"sub-{cell_id}",
+                    "llm": {
+                        "base_url": "https://openrouter.ai/api/v1",
+                        "model": "google/gemini-3-flash-preview",
+                        "max_tokens": 4000,
+                        "temperature": 0.2,
+                    },
+                }
+                if fn_args.get("tools"):
+                    sub_cell["tools"] = fn_args["tools"]
+
+                try:
+                    sub_result = await run_stream_nested(
+                        message=fn_args.get("task", ""),
+                        cell_id=f"sub-{cell_id}",
+                        _cell_override=sub_cell,
+                        _max_tools=fn_args.get("budget", 10),
+                        event_callback=_collect_event,
+                    )
+                    reply = sub_result.get("reply", "(no response)")
+                    sub_actions = sub_result.get("actions", [])
+                    actions_str = "\n".join(f"  - {a}" for a in sub_actions) if sub_actions else "  (none)"
+                    result = f"Sub-agent completed.\nActions:\n{actions_str}\n\nResult:\n{reply}"
+                except Exception as e:
+                    result = f"Sub-agent failed: {e}"
+
+                if len(result) > 4000:
+                    result = result[:4000] + "\n...(truncated)"
+
+                # Forward collected sub-agent events
+                for inner_ev in collected_events:
+                    yield {"type": "sub_agent_event", "index": uid, "event": inner_ev}
+
+                memory.log_tool(conversation_id, fn_name, fn_args, result)
+                yield {"type": "tool_done", "index": uid, "tool": fn_name}
+                yield {"type": "tool_result", "index": uid, "tool": fn_name,
+                       "result": result[:500], "truncated": len(result) > 500}
+                all_results[uid] = (tc, fn_name, fn_args, result)
+
             # Phase 2: map — impure tools sequentially, yield tool_done after each
+            if impure_calls:
+                yield {"type": "phase", "phase": "impure", "count": len(impure_calls)}
+
             for tc, fn_name, fn_args, uid in impure_calls:
                 if fn_name not in allowed_names:
                     result = f"Error: tool '{fn_name}' is not available."
@@ -525,6 +611,8 @@ async def run_stream(message: str, conversation_id: str | None = None,
                         result = result[:4000] + "\n...(truncated)"
                 memory.log_tool(conversation_id, fn_name, fn_args, result)
                 yield {"type": "tool_done", "index": uid, "tool": fn_name}
+                yield {"type": "tool_result", "index": uid, "tool": fn_name,
+                       "result": result[:500], "truncated": len(result) > 500}
                 all_results[uid] = (tc, fn_name, fn_args, result)
 
             # Phase 3: reassemble in original order for LLM
@@ -538,3 +626,95 @@ async def run_stream(message: str, conversation_id: str | None = None,
             yield {"type": "context", **ctx}
 
     yield {"type": "done", "conversation_id": conversation_id}
+
+
+async def run_stream_nested(message: str, cell_id: str = "water",
+                             _cell_override: dict | None = None,
+                             _max_tools: int = 10,
+                             event_callback=None):
+    """Non-streaming agent run that forwards events to parent via callback.
+    Used by create_agent to make sub-agent activity visible in the parent's SSE stream.
+    """
+    cell = _cell_override or load_cell(cell_id)
+    llm = cell["llm"]
+    api_key = os.environ.get("OPENROUTER_API_KEY", "")
+
+    if not api_key:
+        return {"reply": "No OPENROUTER_API_KEY set.", "actions": [], "conversation_id": None}
+
+    conversation_id = memory.create_conversation(cell_id)
+    memory.save_message(conversation_id, "user", message)
+    history = memory.get_messages(conversation_id, limit=30)
+    messages = [{"role": "system", "content": _system_prompt(cell)}] + history
+
+    actions = []
+
+    async with httpx.AsyncClient(timeout=60) as client:
+        for _ in range(_max_tools):
+            all_tools_list = _filter_tools(tools.get_all_tools(), cell)
+
+            body = {
+                "model": llm["model"],
+                "messages": messages,
+                "tools": all_tools_list,
+                "temperature": llm.get("temperature", 0.3),
+                "max_tokens": llm.get("max_tokens", 4000),
+            }
+
+            try:
+                resp = await client.post(
+                    f"{llm['base_url']}/chat/completions",
+                    json=body,
+                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                )
+            except httpx.RequestError as e:
+                return {"reply": f"LLM connection failed: {e}", "actions": actions, "conversation_id": conversation_id}
+
+            if resp.status_code != 200:
+                return {"reply": f"LLM error ({resp.status_code}): {resp.text[:300]}", "actions": actions, "conversation_id": conversation_id}
+
+            data = resp.json()
+            msg = data["choices"][0]["message"]
+
+            tool_calls = msg.get("tool_calls")
+            if not tool_calls:
+                reply = msg.get("content", "")
+                memory.save_message(conversation_id, "assistant", reply)
+                if event_callback:
+                    await event_callback({"type": "token", "content": reply})
+                return {"reply": reply, "actions": actions, "conversation_id": conversation_id, "cell_id": cell_id}
+
+            memory.save_message(conversation_id, "assistant", msg.get("content"), tool_calls=tool_calls)
+            messages.append(msg)
+
+            if msg.get("content") and event_callback:
+                await event_callback({"type": "token", "content": msg["content"]})
+
+            allowed_names = {t["function"]["name"] for t in all_tools_list}
+            parsed = []
+            for tc in tool_calls:
+                fn_name = tc["function"]["name"]
+                try:
+                    fn_args = json.loads(tc["function"]["arguments"])
+                except json.JSONDecodeError:
+                    fn_args = {}
+                parsed.append((tc, fn_name, fn_args))
+
+                if event_callback:
+                    await event_callback({"type": "action", "tool": fn_name, "args": fn_args})
+
+            results = await _execute_tools_batch(parsed, allowed_names, cell_id, conversation_id)
+
+            for tc, fn_name, fn_args, result in results:
+                if len(result) > 4000:
+                    result = result[:4000] + "\n...(truncated)"
+                memory.log_tool(conversation_id, fn_name, fn_args, result)
+                actions.append(f"{fn_name}({', '.join(f'{k}=' + repr(v)[:40] for k, v in fn_args.items())})")
+                tool_msg = {"role": "tool", "tool_call_id": tc["id"], "content": result}
+                memory.save_message(conversation_id, "tool", result, tool_call_id=tc["id"])
+                messages.append(tool_msg)
+
+                if event_callback:
+                    await event_callback({"type": "tool_done", "tool": fn_name})
+
+    return {"reply": f"Hit tool call limit ({_max_tools}). Partial work done.", "actions": actions, "conversation_id": conversation_id, "cell_id": cell_id}

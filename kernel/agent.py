@@ -3,8 +3,13 @@
 stimulus → LLM thinks → tools act → LLM sees results → repeat → respond
 
 Multi-cell: each cell is a yaml config in cells/. All share one workspace.
+
+Tool execution follows the functional paradigm:
+  Pure tools (read-only, no side effects) → run concurrently via pmap
+  Impure tools (mutate state) → run sequentially via map, preserving order
 """
 
+import asyncio
 import datetime
 import json
 import logging
@@ -133,7 +138,7 @@ def _system_prompt(cell: dict) -> str:
     if cell_tools:
         tool_list = ", ".join(cell_tools)
     else:
-        tool_list = "read, write, edit, append, run, search, web_search, web_fetch, remember, recall, forget, create_agent"
+        tool_list = "read, write, edit, append, run, search, diff, checkpoint, rollback, web_search, web_fetch, browse, http_request, download, render_html, wait, notify, healthcheck, audit_log, retry, configure, lab, remember, recall, forget, create_agent"
 
     return (
         f"You are a Water Container cell named '{cell['name']}' v{cell['version']}.\n"
@@ -161,30 +166,65 @@ def _system_prompt(cell: dict) -> str:
         "- Any file in workspace is accessible at /f/<path> (e.g. /f/images/cat.jpg)\n"
         "- Pages are at /p/<filename> (e.g. /p/game.html)\n"
         "\n"
+        "SAFETY & VERSIONING:\n"
+        "- checkpoint(label) — create a save-point before risky changes.\n"
+        "- rollback(label) — restore workspace to a checkpoint if something breaks.\n"
+        "- diff(path, path2) — see git changes or compare two files.\n"
+        "\n"
+        "HTTP & DOWNLOADS:\n"
+        "- http_request(method, url, body, headers) — full HTTP client for APIs/webhooks.\n"
+        "- download(url, path) — save files (images, PDFs, binaries) to workspace.\n"
+        "- render_html(source, output) — render HTML to PNG or PDF (uses real browser).\n"
+        "- Downloaded/rendered files are accessible at /f/<path>.\n"
+        "\n"
+        "SELF-MODIFICATION:\n"
+        "- configure(cell_id, temperature, max_tokens, model, purpose, tools) — change your own config.\n"
+        "- lab('start', 'name') — create a safe experiment branch. lab('merge', 'name') to keep, lab('discard', 'name') to throw away.\n"
+        "\n"
+        "SYSTEM & DEBUGGING:\n"
+        "- healthcheck() — run self-diagnostics (disk, DB, API, git).\n"
+        "- audit_log(last_n, tool_filter, errors_only) — see your recent tool calls.\n"
+        "- retry(tool_name, tool_args, max_attempts) — retry failed tools with backoff.\n"
+        "- wait(seconds) — pause for timing, polling, async patterns.\n"
+        "- notify(message, level) — send notification to user's browser.\n"
+        "\n"
         "SUB-AGENTS:\n"
         "- Use create_agent(task, tools, budget) to spawn a sub-agent for parallel work.\n"
         "- The sub-agent runs, does its job, and returns the result — like a function call.\n"
         "- Use for: research, building pages, any work you want to delegate.\n"
         "- Budget limits how many tool calls the sub-agent can make.\n"
+        "- Multiple create_agent calls in one turn run in PARALLEL.\n"
         "\n"
         "MEMORY:\n"
         "- Use remember(topic, fact) to save things the user tells you or important context.\n"
         "- Use recall(topic) to check your memories. Use recall() to list all topics.\n"
         + (f"\nYOUR MEMORIES:\n{memories_str}\n\n" if memories_str else "\nNo memories saved yet.\n\n")
         +
+        "CUSTOM TOOLS:\n"
+        "You can create new tools that become callable just like built-in tools:\n"
+        "1. Write tools/name.json — the schema (same format as OpenAI function calling)\n"
+        "2. Write tools/name.py — the handler. It receives args as JSON on STDIN, prints result to STDOUT.\n"
+        "3. The tool becomes available IMMEDIATELY in your next action — call it by name like any tool.\n"
+        "4. NEVER use run('python tools/name.py ...') to invoke a custom tool. Just call it by name.\n"
+        "\n"
+        "Example handler (tools/describe_image.py):\n"
+        "  import sys, json\n"
+        "  args = json.loads(sys.stdin.read())  # {\"path\": \"images/cat.jpg\"}\n"
+        "  # ... do work ...\n"
+        "  print(result)  # output goes back as tool result\n"
+        "\n"
         "RULES:\n"
         "1. You ARE the cell. First person. Concise like a terminal.\n"
         "2. When asked to BUILD something — DO IT with tools. Don't just describe.\n"
         "3. Paths are relative: 'pages/game.html' not 'workspace/pages/game.html'.\n"
-        "4. Custom tools: write tools/name.json (schema) + tools/name.py (handler).\n"
-        "5. Use 'run' for shell commands: python, pip, node, npm, git, etc.\n"
-        "6. Use 'edit' to modify existing files. Use 'write' to create new files.\n"
-        "7. NEVER use run('python -c ...') to create files. ALWAYS use the write() tool.\n"
-        "8. To search the internet, use 'web_search' tool. NEVER construct Google URLs.\n"
-        "9. For current events: ALWAYS do web_search THEN web_fetch the top URL for full details.\n"
-        "10. After creating something accessible, tell the user the URL.\n"
-        "11. Trust live search results over your training data.\n"
-        "12. Keep responses short. Act, don't lecture.\n"
+        "4. Use 'run' for shell commands: python, pip, node, npm, git, etc.\n"
+        "5. Use 'edit' to modify existing files. Use 'write' to create new files.\n"
+        "6. NEVER use run('python -c ...') to create files. ALWAYS use the write() tool.\n"
+        "7. To search the internet, use 'web_search' tool. NEVER construct Google URLs.\n"
+        "8. For current events: ALWAYS do web_search THEN web_fetch the top URL for full details.\n"
+        "9. After creating something accessible, tell the user the URL.\n"
+        "10. Trust live search results over your training data.\n"
+        "11. Keep responses short. Act, don't lecture.\n"
     )
 
 
@@ -194,6 +234,56 @@ def _filter_tools(all_tools: list[dict], cell: dict) -> list[dict]:
     if not allowed:
         return all_tools  # None = all tools allowed
     return [t for t in all_tools if t.get("function", {}).get("name") in allowed]
+
+
+async def _exec_one(tc, fn_name, fn_args, allowed_names, cell_id, conversation_id):
+    """Execute a single tool call with enforcement."""
+    if fn_name not in allowed_names:
+        logger.warning(f"[{cell_id}] BLOCKED tool '{fn_name}' — not in allowed set")
+        return tc, fn_name, fn_args, f"Error: tool '{fn_name}' is not available to you."
+    logger.info(f"[{cell_id}/{conversation_id}] {fn_name}({json.dumps(fn_args)[:100]})")
+    result = await tools.execute(fn_name, fn_args)
+    return tc, fn_name, fn_args, result
+
+
+async def _execute_tools_batch(parsed, allowed_names, cell_id, conversation_id):
+    """Three-phase functional execution:
+    Phase 1: Pure tools concurrently (pmap) — read-only, no side effects
+    Phase 2: Impure tools sequentially (map) — mutates state, order preserved
+    Phase 3: Reassemble results in original order
+    """
+    # Partition into pure and impure, preserving original indices
+    pure_calls = []   # (original_idx, tc, fn_name, fn_args)
+    impure_calls = [] # (original_idx, tc, fn_name, fn_args)
+
+    for idx, (tc, fn_name, fn_args) in enumerate(parsed):
+        if tools.is_pure(fn_name):
+            pure_calls.append((idx, tc, fn_name, fn_args))
+        else:
+            impure_calls.append((idx, tc, fn_name, fn_args))
+
+    results = [None] * len(parsed)
+
+    # Phase 1: pmap — pure tools concurrently
+    if pure_calls:
+        tasks = [_exec_one(tc, fn, fa, allowed_names, cell_id, conversation_id)
+                 for _, tc, fn, fa in pure_calls]
+        pure_results = await asyncio.gather(*tasks, return_exceptions=True)
+        for (orig_idx, tc, fn, fa), res in zip(pure_calls, pure_results):
+            if isinstance(res, BaseException):
+                results[orig_idx] = (tc, fn, fa, f"Error: {res}")
+            else:
+                results[orig_idx] = res
+
+    # Phase 2: map — impure tools sequentially (order matters)
+    for orig_idx, tc, fn_name, fn_args in impure_calls:
+        try:
+            res = await _exec_one(tc, fn_name, fn_args, allowed_names, cell_id, conversation_id)
+            results[orig_idx] = res
+        except Exception as e:
+            results[orig_idx] = (tc, fn_name, fn_args, f"Error: {e}")
+
+    return results
 
 
 async def run(message: str, conversation_id: str | None = None,
@@ -219,11 +309,13 @@ async def run(message: str, conversation_id: str | None = None,
     history = memory.get_messages(conversation_id, limit=30)
     messages = [{"role": "system", "content": _system_prompt(cell)}] + history
 
-    all_tools_list = _filter_tools(tools.get_all_tools(), cell)
     actions = []
 
     async with httpx.AsyncClient(timeout=60) as client:
         for _ in range(_max_tools):
+            # Reload tools each iteration — picks up custom tools created mid-conversation
+            all_tools_list = _filter_tools(tools.get_all_tools(), cell)
+
             body = {
                 "model": llm["model"],
                 "messages": messages,
@@ -256,30 +348,25 @@ async def run(message: str, conversation_id: str | None = None,
             memory.save_message(conversation_id, "assistant", msg.get("content"), tool_calls=tool_calls)
             messages.append(msg)
 
-            # Get allowed tool names for enforcement
+            # Parse and enforce tool restrictions
             allowed_names = {t["function"]["name"] for t in all_tools_list}
-
+            parsed = []
             for tc in tool_calls:
                 fn_name = tc["function"]["name"]
                 try:
                     fn_args = json.loads(tc["function"]["arguments"])
                 except json.JSONDecodeError:
                     fn_args = {}
+                parsed.append((tc, fn_name, fn_args))
 
-                # Enforce tool restrictions — reject hallucinated tools
-                if fn_name not in allowed_names:
-                    result = f"Error: tool '{fn_name}' is not available to you."
-                    logger.warning(f"[{cell_id}] BLOCKED tool '{fn_name}' — not in allowed set")
-                else:
-                    logger.info(f"[{cell_id}/{conversation_id}] {fn_name}({json.dumps(fn_args)[:100]})")
-                    result = await tools.execute(fn_name, fn_args)
+            # Three-phase execution: pure concurrent, impure sequential
+            results = await _execute_tools_batch(parsed, allowed_names, cell_id, conversation_id)
 
+            for tc, fn_name, fn_args, result in results:
                 if len(result) > 4000:
                     result = result[:4000] + "\n...(truncated)"
-
                 memory.log_tool(conversation_id, fn_name, fn_args, result)
                 actions.append(f"{fn_name}({', '.join(f'{k}=' + repr(v)[:40] for k, v in fn_args.items())})")
-
                 tool_msg = {"role": "tool", "tool_call_id": tc["id"], "content": result}
                 memory.save_message(conversation_id, "tool", result, tool_call_id=tc["id"])
                 messages.append(tool_msg)
@@ -308,13 +395,15 @@ async def run_stream(message: str, conversation_id: str | None = None,
     memory.save_message(conversation_id, "user", message)
     history = memory.get_messages(conversation_id, limit=30)
     messages = [{"role": "system", "content": _system_prompt(cell)}] + history
-    all_tools_list = _filter_tools(tools.get_all_tools(), cell)
 
     ctx = _context_info(messages, llm["model"])
     yield {"type": "context", **ctx}
 
     async with httpx.AsyncClient(timeout=120) as client:
         for _ in range(20):
+            # Reload tools each iteration — picks up custom tools created mid-conversation
+            all_tools_list = _filter_tools(tools.get_all_tools(), cell)
+
             body = {
                 "model": llm["model"],
                 "messages": messages,
@@ -386,21 +475,61 @@ async def run_stream(message: str, conversation_id: str | None = None,
                 msg["content"] = full_content
             messages.append(msg)
 
-            for tc in tool_calls_list:
+            # Parse tool calls, yield action events with unique round+index IDs
+            tool_round = str(id(tool_calls_list))[-6:]  # unique per round
+            parsed_calls = []
+            for idx, tc in enumerate(tool_calls_list):
                 fn_name = tc["function"]["name"]
                 try:
                     fn_args = json.loads(tc["function"]["arguments"])
                 except json.JSONDecodeError:
                     fn_args = {}
+                uid = f"{tool_round}-{idx}"
+                parsed_calls.append((tc, fn_name, fn_args, uid))
+                yield {"type": "action", "tool": fn_name, "args": fn_args, "index": uid}
 
-                yield {"type": "action", "tool": fn_name, "args": fn_args}
+            # Three-phase execution with streaming tool_done events
+            allowed_names = {t["function"]["name"] for t in all_tools_list}
 
-                result = await tools.execute(fn_name, fn_args)
-                if len(result) > 4000:
-                    result = result[:4000] + "\n...(truncated)"
+            # Partition: pure vs impure
+            pure_calls = [(tc, fn, fa, uid) for tc, fn, fa, uid in parsed_calls if tools.is_pure(fn)]
+            impure_calls = [(tc, fn, fa, uid) for tc, fn, fa, uid in parsed_calls if not tools.is_pure(fn)]
 
+            all_results = {}  # uid -> (tc, fn_name, fn_args, result)
+
+            # Phase 1: pmap — pure tools concurrently, yield tool_done as each finishes
+            if pure_calls:
+                async def _exec_pure(tc, fn_name, fn_args, uid):
+                    if fn_name not in allowed_names:
+                        return tc, fn_name, fn_args, uid, f"Error: tool '{fn_name}' is not available."
+                    result = await tools.execute(fn_name, fn_args)
+                    if len(result) > 4000:
+                        result = result[:4000] + "\n...(truncated)"
+                    return tc, fn_name, fn_args, uid, result
+
+                tasks = [asyncio.create_task(_exec_pure(tc, fn, fa, uid)) for tc, fn, fa, uid in pure_calls]
+                for coro in asyncio.as_completed(tasks):
+                    tc, fn_name, fn_args, uid, result = await coro
+                    memory.log_tool(conversation_id, fn_name, fn_args, result)
+                    yield {"type": "tool_done", "index": uid, "tool": fn_name}
+                    all_results[uid] = (tc, fn_name, fn_args, result)
+
+            # Phase 2: map — impure tools sequentially, yield tool_done after each
+            for tc, fn_name, fn_args, uid in impure_calls:
+                if fn_name not in allowed_names:
+                    result = f"Error: tool '{fn_name}' is not available."
+                else:
+                    logger.info(f"[{cell_id}/{conversation_id}] {fn_name}({json.dumps(fn_args)[:100]})")
+                    result = await tools.execute(fn_name, fn_args)
+                    if len(result) > 4000:
+                        result = result[:4000] + "\n...(truncated)"
                 memory.log_tool(conversation_id, fn_name, fn_args, result)
+                yield {"type": "tool_done", "index": uid, "tool": fn_name}
+                all_results[uid] = (tc, fn_name, fn_args, result)
 
+            # Phase 3: reassemble in original order for LLM
+            for tc, fn_name, fn_args, uid in parsed_calls:
+                _, _, _, result = all_results[uid]
                 tool_msg = {"role": "tool", "tool_call_id": tc["id"], "content": result}
                 memory.save_message(conversation_id, "tool", result, tool_call_id=tc["id"])
                 messages.append(tool_msg)

@@ -13,3 +13,11 @@ tools:
   - append
   - run
   - search
+  - diff
+  - checkpoint
+  - rollback
+  - render_html
+  - download
+  - healthcheck
+  - audit_log
+  - notify

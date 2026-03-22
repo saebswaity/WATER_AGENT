@@ -9,10 +9,23 @@ services:
       - ./cells:/app/cells            # Cell configs shared with host
     environment:
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
+      - SEARXNG_URL=http://searxng:8080  # Internal Docker network
     tmpfs:
       - /tmp
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    depends_on:
+      - searxng
+    restart: unless-stopped
+
+  searxng:
+    image: searxng/searxng:latest
+    volumes:
+      - ./searxng:/etc/searxng        # Config persists on host
+    environment:
+      - SEARXNG_BASE_URL=http://localhost:8080/
+    ports:
+      - "8080:8080"
     restart: unless-stopped

@@ -12,5 +12,11 @@ tools:
   - search
   - web_search
   - web_fetch
+  - browse
+  - download
+  - http_request
+  - diff
   - remember
   - recall
+  - retry
+  - notify

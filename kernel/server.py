@@ -25,7 +25,7 @@ from fastapi import FastAPI, Request, UploadFile, File
 from fastapi.responses import HTMLResponse, FileResponse, JSONResponse, StreamingResponse, Response
 
 from kernel import memory, agent
-from kernel.tools import init_workspace_git, WORKSPACE, PROJECT_ROOT
+from kernel.tools import init_workspace_git, WORKSPACE, PROJECT_ROOT, NOTIFICATIONS_FILE
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(message)s")
 logger = logging.getLogger("water")
@@ -74,6 +74,18 @@ async def root():
         except Exception:
             pass
     return HTMLResponse(BARE_DEFAULT)
+
+
+@app.get("/ui/{path:path}")
+async def serve_ui_asset(path: str):
+    """Serve kernel UI assets (CSS, JS)."""
+    ui_dir = PROJECT_ROOT / "kernel" / "ui"
+    file_path = (ui_dir / path).resolve()
+    if not str(file_path).startswith(str(ui_dir.resolve())):
+        return JSONResponse(status_code=403, content={"error": "forbidden"})
+    if not file_path.exists() or not file_path.is_file():
+        return JSONResponse(status_code=404, content={"error": "not found"})
+    return FileResponse(file_path)
 
 
 # ── Chat (JSON) ──────────────────────────────────────────────
@@ -241,6 +253,35 @@ async def list_dir(path: str = ""):
 @app.get("/health")
 async def health():
     return JSONResponse({"status": "ok"})
+
+
+@app.get("/notifications")
+async def get_notifications(limit: int = 20):
+    """Get recent notifications. Returns newest first."""
+    if not NOTIFICATIONS_FILE.exists():
+        return JSONResponse([])
+    try:
+        lines = NOTIFICATIONS_FILE.read_text(encoding="utf-8").strip().split("\n")
+        notifications = []
+        for line in reversed(lines):
+            if line.strip():
+                try:
+                    notifications.append(json.loads(line))
+                except json.JSONDecodeError:
+                    pass
+            if len(notifications) >= limit:
+                break
+        return JSONResponse(notifications)
+    except Exception:
+        return JSONResponse([])
+
+
+@app.delete("/notifications")
+async def clear_notifications():
+    """Clear all notifications."""
+    if NOTIFICATIONS_FILE.exists():
+        NOTIFICATIONS_FILE.unlink()
+    return JSONResponse({"status": "cleared"})
 
 
 @app.get("/conversations")

@@ -187,3 +187,39 @@ class TestTerminal:
         r = await client.post("/terminal/exec", json={"command": "ls", "cwd": "../../kernel"})
         assert r.status_code == 200
         assert "denied" in r.json()["stderr"].lower()
+
+
+class TestNotifications:
+    @pytest.mark.anyio
+    async def test_get_notifications_empty(self, client):
+        # Clear first
+        await client.delete("/notifications")
+        r = await client.get("/notifications")
+        assert r.status_code == 200
+        assert r.json() == []
+
+    @pytest.mark.anyio
+    async def test_get_notifications_after_notify(self, client):
+        from kernel.tools import tool_notify, NOTIFICATIONS_FILE
+        # Clear
+        if NOTIFICATIONS_FILE.exists():
+            NOTIFICATIONS_FILE.unlink()
+
+        tool_notify("test from server", "success")
+        r = await client.get("/notifications")
+        assert r.status_code == 200
+        data = r.json()
+        assert len(data) >= 1
+        assert data[0]["message"] == "test from server"
+        assert data[0]["level"] == "success"
+        # Cleanup
+        await client.delete("/notifications")
+
+    @pytest.mark.anyio
+    async def test_clear_notifications(self, client):
+        from kernel.tools import tool_notify
+        tool_notify("to be cleared", "info")
+        r = await client.delete("/notifications")
+        assert r.status_code == 200
+        r = await client.get("/notifications")
+        assert r.json() == []

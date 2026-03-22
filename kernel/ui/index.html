@@ -4,122 +4,46 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Water Container</title>
+
+<!-- Syntax highlighting -->
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism-tomorrow.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js" defer></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-python.min.js" defer></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-javascript.min.js" defer></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-bash.min.js" defer></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-json.min.js" defer></script>
+
+<!-- Markdown + sanitizer -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.0/marked.min.js" defer></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.0.6/purify.min.js" defer></script>
-<style>
-  *{margin:0;padding:0;box-sizing:border-box;}
-  body{background:#0c0c0c;color:#ccc;font-family:'Cascadia Mono','Consolas','Lucida Console','Courier New',monospace;height:100vh;display:flex;flex-direction:column;font-size:15px;}
-  ::selection{background:#264f78;color:#fff;}
-  #output{flex:1;overflow-y:auto;padding:12px 16px 0;line-height:1.5;}
-  .block{border-left:2px solid #1a1a1a;margin:4px 0 12px;padding:2px 0 2px 12px;transition:border-color 0.2s;position:relative;}
-  .block:hover{border-left-color:#333;}
-  .block-time{display:none;position:absolute;right:0;top:0;color:#7a8a9e;font-size:10px;}
-  .block:hover .block-time{display:block;}
-  .block-actions{position:absolute;right:0;top:16px;}
-  .block-actions button{background:#1a1a2e;border:1px solid #3b78ff;color:#3b78ff;font-size:10px;padding:1px 6px;cursor:pointer;font-family:inherit;margin-left:2px;}
-  .block-actions button:hover{color:#fff;border-color:#fff;}
-  .user-msg{color:#3b78ff;white-space:pre-wrap;margin-bottom:4px;}
-  .cell-msg{color:#ccc;}
-  .cell-msg p{margin:0 0 8px;}.cell-msg a{color:#3b78ff;}.cell-msg strong{color:#fff;font-weight:normal;}
-  .cell-msg ul,.cell-msg ol{margin:4px 0 8px 20px;}.cell-msg li{margin:2px 0;}
-  .cell-msg h1,.cell-msg h2,.cell-msg h3{color:#3b78ff;font-size:13px;margin:12px 0 4px;font-weight:bold;}
-  .cell-msg table{border-collapse:collapse;margin:8px 0;font-size:13px;}
-  .cell-msg th{color:#3b78ff;text-align:left;padding:4px 12px 4px 0;border-bottom:1px solid #222;}
-  .cell-msg td{padding:4px 12px 4px 0;border-bottom:1px solid #111;}
-  .cell-msg pre{position:relative;margin:8px 0;border-radius:4px;}
-  .cell-msg pre code{font-size:13px;line-height:1.4;}
-  .cell-msg code:not([class*="language-"]){color:#16c60c;background:#1a1a1a;padding:1px 5px;border-radius:2px;font-size:13px;}
-  .copy-btn{position:absolute;top:4px;right:4px;background:#1a1a2e;border:1px solid #3b78ff;color:#3b78ff;font-size:10px;padding:2px 8px;cursor:pointer;border-radius:3px;font-family:inherit;z-index:1;}
-  .copy-btn:hover{color:#fff;border-color:#3b78ff;}
-  .tool-line{color:#16c60c;font-size:13px;margin:2px 0;display:flex;align-items:center;gap:6px;}
-  .tool-line .spinner{display:inline-block;width:12px;text-align:center;}
-  .tool-line .elapsed{color:#e5c07b;font-size:10px;margin-left:auto;}
-  .tool-done{color:#98c379;}.tool-done .check{color:#16c60c;}
-  .sys{color:#7a8a9e;font-size:14px;min-height:14px;}
-  .streaming::after{content:'▋';color:#3b78ff;}
-  #input-area{padding:0 16px 8px;border-top:1px solid #111;}
-  #input-row{display:flex;align-items:flex-end;padding:8px 0 4px;}
-  #prompt-icon{color:#3b78ff;padding-right:8px;line-height:20px;font-weight:bold;padding-top:2px;}
-  #input{flex:1;background:transparent;border:none;color:#ccc;font-family:inherit;font-size:inherit;outline:none;line-height:20px;caret-color:#ccc;resize:none;overflow:hidden;min-height:20px;max-height:120px;}
-  .btn{background:none;border:1px solid #3b78ff;color:#3b78ff;padding:2px 10px;cursor:pointer;font-family:inherit;font-size:12px;margin-left:8px;}
-  .btn:hover{color:#3b78ff;border-color:#3b78ff;}
-  #upload-btn:hover{color:#16c60c;border-color:#16c60c;}
-  #status{display:flex;justify-content:space-between;padding:3px 16px;background:#080808;border-top:1px solid #111;font-size:12px;color:#7a8a9e;}
-  #status a{color:#3b78ff;text-decoration:none;}#status a:hover{color:#fff;}
-  #guide{display:none;position:fixed;inset:0;background:rgba(12,12,12,0.95);z-index:10;padding:3rem;overflow-y:auto;}
-  #guide .c{max-width:600px;margin:0 auto;color:#999;font-size:13px;line-height:1.7;}
-  #guide h2{color:#3b78ff;font-size:14px;margin-bottom:1rem;}
-  #guide .x{color:#e74c3c;cursor:pointer;float:right;font-size:18px;}#guide .x:hover{color:#fff;}
-  #guide code{color:#16c60c;background:#1a1a1a;padding:1px 4px;}
-  #guide .s{margin-bottom:1.5rem;}
-  pre[class*="language-"]{background:#111;margin:0;padding:12px 16px;border:1px solid #1a1a1a;}
-  code[class*="language-"]{font-family:inherit;text-shadow:none;}
 
-  /* Command menu */
-  #cmd-menu{display:none;position:absolute;bottom:100%;left:0;right:0;background:#111;border:1px solid #222;border-bottom:none;max-height:300px;overflow-y:auto;z-index:20;}
-  .cmd-item{padding:6px 16px;cursor:pointer;display:flex;justify-content:space-between;font-size:13px;}
-  .cmd-item:hover,.cmd-item.active{background:#1a1a2e;color:#3b78ff;}
-  .cmd-item .cmd-name{color:#3b78ff;}
-  .cmd-item .cmd-desc{color:#7a8a9e;font-size:12px;}
-  .cmd-item.model-item .cmd-name{color:#e5c07b;}
-  .cmd-item.model-item:hover,.cmd-item.model-item.active{color:#e5c07b;}
-  .cmd-section{padding:4px 16px 2px;color:#555;font-size:10px;text-transform:uppercase;letter-spacing:1px;}
+<!-- Font -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
 
-  /* Cell tabs */
-  #cell-tabs{display:flex;padding:0 16px;border-bottom:1px solid #111;background:#080808;gap:0;overflow-x:auto;}
-  .cell-tab{padding:6px 14px;font-size:12px;cursor:pointer;color:#7a8a9e;border-bottom:2px solid transparent;white-space:nowrap;transition:all 0.15s;}
-  .cell-tab:hover{color:#ccc;}
-  .cell-tab.active{color:#e5c07b;border-bottom-color:#e5c07b;}
-  .cell-tab .tab-dot{display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:6px;}
-  .cell-tab.active .tab-dot{background:#e5c07b;}
-  .cell-tab:not(.active) .tab-dot{background:#333;}
-  .cell-tab .tab-badge{background:#1a1a2e;color:#3b78ff;font-size:9px;padding:0 4px;border-radius:2px;margin-left:6px;}
-  .cell-tab.files-tab{color:#16c60c;margin-left:auto;}
-  .cell-tab.files-tab.active{color:#16c60c;border-bottom-color:#16c60c;}
-
-  /* File browser */
-  #file-browser{display:none;flex:1;overflow:hidden;}
-  #file-browser.active{display:flex;}
-  #output.hidden{display:none;}
-  #input-area.hidden{display:none;}
-  .fb{display:flex;flex:1;overflow:hidden;}
-  .fb-list{flex:1;overflow-y:auto;padding:8px 0;}
-  .fb-preview{width:40%;border-left:1px solid #111;overflow-y:auto;padding:12px;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;}
-  .fb-preview.empty{color:#333;display:flex;align-items:center;justify-content:center;}
-  .fb-path{padding:6px 16px;color:#3b78ff;font-size:12px;border-bottom:1px solid #111;display:flex;align-items:center;gap:6px;}
-  .fb-path span{cursor:pointer;}.fb-path span:hover{color:#fff;}
-  .fb-path .sep{color:#333;}
-  .fb-row{display:flex;align-items:center;padding:3px 16px;cursor:pointer;font-size:13px;gap:8px;}
-  .fb-row:hover{background:#111;}
-  .fb-row.selected{background:#1a1a2e;color:#3b78ff;}
-  .fb-icon{width:16px;text-align:center;color:#555;font-size:12px;}
-  .fb-name{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-  .fb-dir .fb-name{color:#3b78ff;}
-  .fb-file .fb-name{color:#ccc;}
-  .fb-size{color:#555;font-size:11px;min-width:60px;text-align:right;}
-  .fb-ext{color:#555;font-size:11px;min-width:40px;}
-  .fb-img{max-width:100%;max-height:60vh;border:1px solid #1a1a1a;margin-bottom:8px;}
-  .fb-text{width:100%;background:#0a0a0a;color:#ccc;border:1px solid #1a1a1a;padding:12px;font-family:inherit;font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-y:auto;flex:1;}
-  .fb-info{color:#555;font-size:11px;margin-top:8px;}
-  .fb-dl{color:#3b78ff;text-decoration:none;font-size:12px;margin-top:4px;}.fb-dl:hover{color:#fff;}
-</style>
+<!-- App styles -->
+<link rel="stylesheet" href="/ui/style.css">
 </head>
 <body>
+
+<!-- Cell tabs -->
 <div id="cell-tabs"></div>
+
+<!-- Chat output -->
 <div id="output"></div>
+
+<!-- File browser -->
 <div id="file-browser">
   <div class="fb-path" id="fb-path"></div>
   <div class="fb">
     <div class="fb-list" id="fb-list"></div>
-    <div class="fb-preview empty" id="fb-preview">select a file to preview</div>
+    <div class="fb-preview" id="fb-preview">
+      <div class="fb-preview-empty">&#9783;</div>
+    </div>
   </div>
 </div>
+
+<!-- Input area -->
 <div id="input-area" style="position:relative;">
   <div id="cmd-menu"></div>
   <div id="input-row">
@@ -130,593 +54,52 @@
     <button class="btn" id="info-btn" onclick="toggleGuide()" title="Help">?</button>
   </div>
 </div>
+
+<!-- Status bar -->
 <div id="status">
-  <span><span id="st-cell" style="color:#e5c07b">water</span> &middot; <span id="st-model">gemini-flash</span> &middot; <span id="st-conv">new</span> &middot; <span id="st-ctx" title="Estimated context usage">ctx: —</span></span>
-  <span><a href="/terminal">terminal</a> &middot; <a href="/p/files.html">files</a> &middot; <a href="/recover">recover</a> &middot; <a href="/p/docs.html">docs</a></span>
+  <span>
+    <span id="st-cell" style="color:#e5c07b">water</span> &middot;
+    <span id="st-model">gemini-flash</span> &middot;
+    <span id="st-conv">new</span> &middot;
+    <span id="st-ctx" title="Estimated context usage">ctx: —</span>
+  </span>
+  <span>
+    <a href="/terminal">terminal</a> &middot;
+    <a href="/recover">recover</a> &middot;
+    <a href="/p/docs.html">docs</a>
+  </span>
 </div>
+
+<!-- Help guide -->
 <div id="guide">
   <div class="c">
     <span class="x" onclick="toggleGuide()">&times;</span>
     <h2>Water Container</h2>
     <div class="s">A cell. It starts as water. It takes the shape of what you need.</div>
-    <div class="s"><strong style="color:#3b78ff;">Try saying:</strong><br><code>"Build me a tic-tac-toe game"</code><br><code>"Search the web for Python docs"</code><br><code>"Show me your files"</code></div>
-    <div class="s"><strong style="color:#3b78ff;">Commands</strong><br><code>/clear</code> new conversation &middot; <code>/compact</code> summarize &amp; trim history</div>
-    <div class="s"><strong style="color:#3b78ff;">Shortcuts</strong><br><code>Enter</code> send &middot; <code>Shift+Enter</code> new line &middot; <code>&#8593;/&#8595;</code> history</div>
+    <div class="s"><strong style="color:#a78bfa;">Try saying:</strong><br>
+      <code>"Build me a tic-tac-toe game"</code><br>
+      <code>"Search the web for Python docs"</code><br>
+      <code>"Show me your files"</code></div>
+    <div class="s"><strong style="color:#a78bfa;">Commands</strong><br>
+      <code>/clear</code> new conversation &middot;
+      <code>/compact</code> trim history &middot;
+      <code>/cell</code> switch agent &middot;
+      <code>/model</code> switch LLM &middot;
+      <code>/memory</code> show memories</div>
+    <div class="s"><strong style="color:#a78bfa;">Shortcuts</strong><br>
+      <code>Enter</code> send &middot;
+      <code>Shift+Enter</code> new line &middot;
+      <code>↑/↓</code> history</div>
+    <div class="s"><strong style="color:#a78bfa;">File browser</strong><br>
+      <code>j/k</code> navigate &middot;
+      <code>Enter</code> open &middot;
+      <code>h/Backspace</code> parent &middot;
+      <code>Esc</code> back to chat</div>
     <div class="s" style="color:#333;font-style:italic;">"Be water, my friend."</div>
   </div>
 </div>
-<script>
-const out = document.getElementById('output');
-const inp = document.getElementById('input');
-const fileInput = document.getElementById('file-input');
-const stConv = document.getElementById('st-conv');
-const stCtx = document.getElementById('st-ctx');
-function updateCtx(ev){
-  const pct = ev.percent||0;
-  const used = ev.used||0;
-  const limit = ev.limit||0;
-  const usedK = used>=1000?(used/1000).toFixed(0)+'k':used;
-  const limitK = limit>=1000000?(limit/1000000).toFixed(0)+'M':limit>=1000?(limit/1000).toFixed(0)+'k':limit;
-  stCtx.textContent=`ctx: ${pct}% (${usedK}/${limitK})`;
-  stCtx.style.color = pct>80?'#e74c3c':pct>50?'#e5c07b':'#98c379';
-}
-// Safe localStorage helpers
-function lsGet(k,d){try{const v=localStorage.getItem(k);return v!==null?v:d;}catch(e){return d;}}
-function lsGetJSON(k,d){try{return JSON.parse(localStorage.getItem(k))||d;}catch(e){return d;}}
-function lsSet(k,v){try{localStorage.setItem(k,typeof v==='string'?v:JSON.stringify(v));}catch(e){}}
-function lsRemove(k){try{localStorage.removeItem(k);}catch(e){}}
 
-let convId = lsGet('water_conv_id', null);
-let cmdHistory = lsGetJSON('water_history', []);
-let chatLog = lsGetJSON('water_chatlog', []);
-let currentModel = lsGet('water_model', null);
-let currentCell = lsGet('water_cell', 'water');
-let availableCells = [];
-let histIdx = -1;
-const spin = ['⠋','⠙','⠹','⠸','⠼','⠴','⠦','⠧','⠇','⠏'];
-
-// Load cells from server and render tabs
-const cellTabsEl = document.getElementById('cell-tabs');
-// Per-cell chat logs and conversation IDs
-let cellConvs = lsGetJSON('water_cell_convs', {}); // {cellId: convId}
-let cellLogs = lsGetJSON('water_cell_logs', {});   // {cellId: [{user,reply,tools}]}
-
-async function loadCells() {
-  try {
-    const r = await fetch('/cells');
-    availableCells = await r.json();
-  } catch(e) { availableCells = [{id:'water',name:'water',purpose:'default'}]; }
-  renderCellTabs();
-}
-
-let filesMode = false;
-const fileBrowser = document.getElementById('file-browser');
-const inputArea = document.getElementById('input-area');
-
-function renderCellTabs() {
-  cellTabsEl.innerHTML = '';
-  availableCells.forEach(c => {
-    const tab = document.createElement('div');
-    tab.className = 'cell-tab' + (!filesMode && c.id === currentCell ? ' active' : '');
-    tab.innerHTML = `<span class="tab-dot"></span>${c.name}`;
-    tab.title = c.purpose;
-    tab.addEventListener('click', () => { if(filesMode){filesMode=false;showChat();}switchCell(c.id); });
-    cellTabsEl.appendChild(tab);
-  });
-  // Files tab — pushed to the right
-  const ftab = document.createElement('div');
-  ftab.className = 'cell-tab files-tab' + (filesMode ? ' active' : '');
-  ftab.innerHTML = '&#9776; files';
-  ftab.title = 'Browse workspace files';
-  ftab.addEventListener('click', () => { filesMode=!filesMode; filesMode?showFiles():showChat(); renderCellTabs(); });
-  cellTabsEl.appendChild(ftab);
-}
-
-function showFiles() {
-  out.classList.add('hidden');
-  inputArea.classList.add('hidden');
-  fileBrowser.classList.add('active');
-  fbNavigate('');
-}
-function showChat() {
-  fileBrowser.classList.remove('active');
-  out.classList.remove('hidden');
-  inputArea.classList.remove('hidden');
-}
-
-// ── File browser logic ──────────────────────────
-const fbListEl = document.getElementById('fb-list');
-const fbPathEl = document.getElementById('fb-path');
-const fbPreviewEl = document.getElementById('fb-preview');
-let fbCurrentPath = '';
-let fbSelectedFile = null;
-
-async function fbNavigate(path) {
-  fbCurrentPath = path;
-  fbSelectedFile = null;
-  fbPreviewEl.innerHTML = '<span style="color:#333">select a file</span>';
-  fbPreviewEl.classList.add('empty');
-
-  // Render breadcrumb
-  const parts = path ? path.split('/') : [];
-  let bc = '<span onclick="fbNavigate(\'\')">workspace</span>';
-  let cumPath = '';
-  parts.forEach((p,i) => {
-    cumPath += (i>0?'/':'') + p;
-    const cp = cumPath;
-    bc += `<span class="sep">/</span><span onclick="fbNavigate('${cp}')">${p}</span>`;
-  });
-  fbPathEl.innerHTML = bc;
-
-  // Fetch directory
-  try {
-    const url = path ? `/ls/${path}` : '/ls';
-    const r = await fetch(url);
-    if (!r.ok) { fbListEl.innerHTML = '<div class="fb-row" style="color:#e74c3c">error loading</div>'; return; }
-    const items = await r.json();
-
-    let html = '';
-    // Parent directory
-    if (path) {
-      const parent = path.includes('/') ? path.substring(0, path.lastIndexOf('/')) : '';
-      html += `<div class="fb-row fb-dir" onclick="fbNavigate('${parent}')">
-        <span class="fb-icon">&#8617;</span><span class="fb-name">..</span><span class="fb-size"></span><span class="fb-ext"></span>
-      </div>`;
-    }
-
-    items.forEach(item => {
-      const icon = item.is_dir ? '&#128193;' : fbFileIcon(item.ext||'');
-      const size = item.is_dir ? '' : fbFormatSize(item.size);
-      const cls = item.is_dir ? 'fb-dir' : 'fb-file';
-      const click = item.is_dir
-        ? `onclick="fbNavigate('${item.path}')"`
-        : `onclick="fbSelect('${item.path}','${item.ext||''}',${item.size})"`;
-      html += `<div class="fb-row ${cls}" ${click}>
-        <span class="fb-icon">${icon}</span>
-        <span class="fb-name">${escapeHtml(item.name)}</span>
-        <span class="fb-size">${size}</span>
-        <span class="fb-ext">${(item.ext||'').replace('.','')}</span>
-      </div>`;
-    });
-
-    if (items.length === 0) html = '<div class="fb-row" style="color:#333">(empty)</div>';
-    fbListEl.innerHTML = html;
-  } catch(e) {
-    fbListEl.innerHTML = `<div class="fb-row" style="color:#e74c3c">${e.message}</div>`;
-  }
-}
-
-async function fbSelect(path, ext, size) {
-  // Highlight
-  fbListEl.querySelectorAll('.fb-row').forEach(r=>r.classList.remove('selected'));
-  event.currentTarget.classList.add('selected');
-  fbSelectedFile = path;
-  fbPreviewEl.classList.remove('empty');
-
-  const url = `/f/${path}`;
-  const imgExts = ['.png','.jpg','.jpeg','.gif','.svg','.webp','.ico','.bmp'];
-  const textExts = ['.txt','.md','.py','.js','.html','.css','.json','.yaml','.yml','.sh','.csv','.xml','.toml','.jsonl','.log'];
-
-  if (imgExts.includes(ext)) {
-    fbPreviewEl.innerHTML = `<img class="fb-img" src="${url}" alt="${path}">
-      <div class="fb-info">${path} — ${fbFormatSize(size)}</div>
-      <a class="fb-dl" href="${url}" target="_blank">open in new tab &#8599;</a>`;
-  } else if (textExts.includes(ext)) {
-    try {
-      const r = await fetch(url);
-      const text = await r.text();
-      const preview = text.length > 5000 ? text.substring(0,5000) + '\n...(truncated)' : text;
-      fbPreviewEl.innerHTML = `<div class="fb-text">${escapeHtml(preview)}</div>
-        <div class="fb-info">${path} — ${fbFormatSize(size)}</div>
-        <a class="fb-dl" href="${url}" target="_blank">open in new tab &#8599;</a>`;
-    } catch(e) {
-      fbPreviewEl.innerHTML = `<div style="color:#e74c3c">error loading preview</div>`;
-    }
-  } else if (ext === '.pdf') {
-    fbPreviewEl.innerHTML = `<iframe src="${url}" style="width:100%;flex:1;border:1px solid #1a1a1a;background:#fff;min-height:400px;"></iframe>
-      <div class="fb-info">${path} — ${fbFormatSize(size)}</div>
-      <a class="fb-dl" href="${url}" target="_blank">open in new tab &#8599;</a>`;
-  } else {
-    fbPreviewEl.innerHTML = `<div style="color:#555;font-size:13px;">
-      <div style="margin-bottom:8px;">${escapeHtml(path)}</div>
-      <div>${fbFormatSize(size)}</div>
-      <a class="fb-dl" href="${url}" target="_blank" download>download &#8595;</a>
-    </div>`;
-  }
-}
-
-function fbFileIcon(ext) {
-  const icons = {'.py':'&#128013;','.js':'&#9889;','.html':'&#127760;','.css':'&#127912;','.json':'{}','.md':'&#9997;','.txt':'&#128196;','.pdf':'&#128220;','.png':'&#127748;','.jpg':'&#127748;','.yaml':'&#9881;','.yml':'&#9881;'};
-  return icons[ext] || '&#128196;';
-}
-
-function fbFormatSize(bytes) {
-  if (bytes < 1024) return bytes + 'b';
-  if (bytes < 1024*1024) return (bytes/1024).toFixed(1) + 'k';
-  return (bytes/(1024*1024)).toFixed(1) + 'M';
-}
-
-function switchCell(cellId) {
-  if (cellId === currentCell) return;
-  // Save current cell
-  cellConvs[currentCell] = convId;
-  cellLogs[currentCell] = chatLog;
-  lsSet('water_cell_convs', cellConvs);
-  lsSet('water_cell_logs', cellLogs);
-
-  // Switch
-  currentCell = cellId;
-  lsSet('water_cell', currentCell);
-
-  // Restore — simple, just localStorage
-  convId = cellConvs[cellId] || null;
-  chatLog = cellLogs[cellId] || [];
-  lsSet('water_conv_id', convId);
-  lsSet('water_chatlog', chatLog);
-
-  // Render
-  renderCellTabs();
-  updateModelDisplay();
-  stCtx.textContent = 'ctx: —';
-  stCtx.style.color = '#7a8a9e';
-  restoreChatLog();
-}
-
-function _serverMsgsToChatLog(msgs) {
-  // Convert server messages to chatLog format [{user, reply, tools}]
-  const log = [];
-  let current = null;
-  for (const m of msgs) {
-    if (m.role === 'user') {
-      if (current) log.push(current);
-      current = {user: m.content || '', reply: '', tools: []};
-    } else if (m.role === 'assistant' && current) {
-      if (m.content) current.reply = m.content;
-      if (m.tool_calls) {
-        m.tool_calls.forEach(tc => {
-          const args = JSON.parse(tc.function?.arguments || '{}');
-          const argsStr = Object.entries(args).map(([k,v])=>`${k}=${JSON.stringify(v).slice(0,30)}`).join(', ');
-          current.tools.push(`${tc.function?.name}(${argsStr})`);
-        });
-      }
-    }
-  }
-  if (current) log.push(current);
-  return log;
-}
-
-
-function restoreChatLog() {
-  out.innerHTML = '';
-  if (!chatLog || chatLog.length === 0) {
-    addSys(`${currentCell} — ready`);
-    addSys('\u00a0');
-    return;
-  }
-  chatLog.forEach(entry => {
-    const block = document.createElement('div');
-    block.className = 'block';
-    let html = `<div class="user-msg">&gt; ${escapeHtml(entry.user)}</div>`;
-    if (entry.tools) entry.tools.forEach(t => { html += `<div class="tool-line tool-done"><span class="check">✓</span> ${escapeHtml(t)}</div>`; });
-    html += `<div class="cell-msg">${renderMarkdownStr(entry.reply||'')}</div>`;
-    block.innerHTML = html;
-    out.appendChild(block);
-  });
-  scroll();
-}
-
-function escapeHtml(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
-function renderMarkdownStr(text) {
-  if (typeof marked !== 'undefined' && typeof DOMPurify !== 'undefined') {
-    return DOMPurify.sanitize(marked.parse(text));
-  }
-  return escapeHtml(text);
-}
-
-loadCells();
-
-const MODELS = [
-  {id:'google/gemini-3-flash-preview', name:'Gemini 3 Flash', ctx:'1M', default:true},
-  {id:'minimax/minimax-m2.5', name:'MiniMax M2.5', ctx:'196k'},
-];
-
-const COMMANDS = [
-  {cmd:'/clear', desc:'Start new conversation'},
-  {cmd:'/compact', desc:'Trim chat log to last 10'},
-  {cmd:'/cell', desc:'Switch active cell agent'},
-  {cmd:'/cells', desc:'List available cells'},
-  {cmd:'/model', desc:'Switch LLM model'},
-  {cmd:'/models', desc:'List available models'},
-  {cmd:'/memory', desc:'Show saved memories'},
-];
-
-const cmdMenu = document.getElementById('cmd-menu');
-let menuItems = [], menuIdx = -1;
-
-function showMenu(filter) {
-  let html = '';
-  menuItems = [];
-
-  if (filter.startsWith('/cell ') || filter === '/cell' || filter === '/cells') {
-    html += '<div class="cmd-section">Cells</div>';
-    const q = filter.replace('/cell ','').replace('/cell','').replace('/cells','').toLowerCase();
-    availableCells.forEach(c => {
-      if (!q || c.id.toLowerCase().includes(q) || c.name.toLowerCase().includes(q)) {
-        const active = currentCell === c.id ? ' ★' : '';
-        html += `<div class="cmd-item model-item" data-value="/cell ${c.id}"><span class="cmd-name">${c.name}${active}</span><span class="cmd-desc">${c.purpose.slice(0,50)}</span></div>`;
-        menuItems.push(`/cell ${c.id}`);
-      }
-    });
-  } else if (filter.startsWith('/model ') || filter === '/model' || filter === '/models') {
-    html += '<div class="cmd-section">Models</div>';
-    const q = filter.replace('/model ','').replace('/model','').replace('/models','').toLowerCase();
-    MODELS.forEach(m => {
-      if (!q || m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q)) {
-        const active = (currentModel || MODELS[0].id) === m.id ? ' ★' : '';
-        html += `<div class="cmd-item model-item" data-value="/model ${m.id}"><span class="cmd-name">${m.name}${active}</span><span class="cmd-desc">${m.ctx} ctx</span></div>`;
-        menuItems.push(`/model ${m.id}`);
-      }
-    });
-  } else {
-    html += '<div class="cmd-section">Commands</div>';
-    const q = filter.slice(1).toLowerCase();
-    COMMANDS.forEach(c => {
-      if (!q || c.cmd.toLowerCase().includes(q)) {
-        html += `<div class="cmd-item" data-value="${c.cmd}"><span class="cmd-name">${c.cmd}</span><span class="cmd-desc">${c.desc}</span></div>`;
-        menuItems.push(c.cmd);
-      }
-    });
-  }
-
-  if (menuItems.length === 0) { cmdMenu.style.display='none'; return; }
-  cmdMenu.innerHTML = html;
-  cmdMenu.style.display = 'block';
-  menuIdx = -1;
-
-  cmdMenu.querySelectorAll('.cmd-item').forEach((el,i) => {
-    el.addEventListener('click', () => { selectMenuItem(i); });
-    el.addEventListener('mouseenter', () => {
-      cmdMenu.querySelectorAll('.cmd-item').forEach(e=>e.classList.remove('active'));
-      el.classList.add('active'); menuIdx=i;
-    });
-  });
-}
-
-function hideMenu() { cmdMenu.style.display='none'; menuItems=[]; menuIdx=-1; }
-
-function selectMenuItem(idx) {
-  if (idx >= 0 && idx < menuItems.length) {
-    const val = menuItems[idx];
-    if (val.startsWith('/model ') && val.split(' ').length > 1 && val !== '/model') {
-      inp.value = val;
-      hideMenu();
-      send();
-    } else {
-      inp.value = val + ' ';
-      hideMenu();
-      inp.focus();
-    }
-  }
-}
-
-const stCellEl = document.getElementById('st-cell');
-const stModelEl = document.getElementById('st-model');
-if (convId) stConv.textContent = convId;
-function updateModelDisplay() {
-  const m = MODELS.find(m=>m.id===currentModel) || MODELS[0];
-  stCellEl.textContent = currentCell || 'water';
-  stModelEl.textContent = m.name;
-  stConv.textContent = convId || 'new';
-}
-updateModelDisplay();
-
-// Restore chat on load — use per-cell data
-window.addEventListener('DOMContentLoaded', () => {
-  if (cellLogs[currentCell]) {
-    chatLog = cellLogs[currentCell];
-    convId = cellConvs[currentCell] || convId;
-  }
-  updateModelDisplay();
-  restoreChatLog();
-});
-
-inp.addEventListener('input', () => {
-  inp.style.height='auto'; inp.style.height=Math.min(inp.scrollHeight,120)+'px';
-  // Show command menu when typing /
-  const v = inp.value;
-  if (v.startsWith('/')) { showMenu(v); } else { hideMenu(); }
-});
-inp.addEventListener('keydown', e => {
-  // Menu navigation
-  if (cmdMenu.style.display==='block') {
-    if (e.key==='ArrowDown'){e.preventDefault();menuIdx=Math.min(menuIdx+1,menuItems.length-1);highlightMenu();return;}
-    if (e.key==='ArrowUp'){e.preventDefault();menuIdx=Math.max(menuIdx-1,0);highlightMenu();return;}
-    if ((e.key==='Enter'||e.key==='Tab')&&menuIdx>=0){e.preventDefault();selectMenuItem(menuIdx);return;}
-    if (e.key==='Escape'){e.preventDefault();hideMenu();return;}
-  }
-  if (e.key==='Enter'&&!e.shiftKey){e.preventDefault();hideMenu();send();}
-  else if(e.key==='ArrowUp'&&inp.value===''){e.preventDefault();if(histIdx<cmdHistory.length-1){histIdx++;inp.value=cmdHistory[histIdx];}}
-  else if(e.key==='ArrowDown'&&histIdx>=0){e.preventDefault();histIdx--;inp.value=histIdx>=0?cmdHistory[histIdx]:'';}
-  else if(e.key==='Escape'){hideMenu();}
-});
-function highlightMenu(){
-  cmdMenu.querySelectorAll('.cmd-item').forEach((el,i)=>{el.classList.toggle('active',i===menuIdx);});
-}
-
-fileInput.addEventListener('change', async () => {
-  for (const file of fileInput.files) {
-    addSys(`Uploading: ${file.name} (${(file.size/1024).toFixed(1)}KB)`);
-    const form = new FormData(); form.append('file', file);
-    try {
-      const r = await fetch('/upload', {method:'POST',body:form});
-      const data = await r.json();
-      if (data.path) { addSys('uploaded: '+data.path); inp.value=`I uploaded a file: ${data.path} (${file.name}, ${(file.size/1024).toFixed(1)}KB). Please acknowledge it.`; send(); }
-      else { addSys('Upload failed: '+(data.error||'unknown')); }
-    } catch(e) { addSys('Upload error: '+e.message); }
-  }
-  fileInput.value='';
-});
-
-async function send() {
-  const text = inp.value.trim(); if (!text) return;
-
-  // Handle slash commands
-  if (text === '/clear') {
-    inp.value=''; convId=null; chatLog=[];
-    cellLogs[currentCell]=[]; cellConvs[currentCell]=null;
-    // Clear ALL storage for this cell
-    lsSet('water_cell_logs',cellLogs); lsSet('water_cell_convs',cellConvs);
-    lsSet('water_conv_id',null); lsSet('water_chatlog',[]);
-    // Clear screen
-    out.innerHTML='';
-    addSys(`${currentCell} — new conversation`);
-    stConv.textContent='new';
-    return;
-  }
-  if (text === '/compact') {
-    inp.value='';
-    if (chatLog.length > 10) { chatLog = chatLog.slice(-10); lsSet('water_chatlog',chatLog); }
-    addSys('Chat log compacted to last 10 entries.');
-    return;
-  }
-  if (text.startsWith('/model ')) {
-    inp.value='';
-    const modelId = text.slice(7).trim();
-    const found = MODELS.find(m=>m.id===modelId);
-    if (found) {
-      currentModel = found.id;
-      lsSet('water_model', currentModel);
-      updateModelDisplay();
-      addSys(`Model switched to: ${found.name} (${found.id})`);
-    } else {
-      addSys(`Unknown model: ${modelId}. Type /models to see available.`);
-    }
-    return;
-  }
-  if (text === '/models') {
-    inp.value='';
-    const cur = currentModel || MODELS[0].id;
-    addSys('Available models:');
-    MODELS.forEach(m => {
-      const mark = m.id === cur ? ' ★ (active)' : '';
-      addSys(`  ${m.name} — ${m.ctx} ctx${mark}`);
-    });
-    addSys('Use /model to switch.');
-    return;
-  }
-  if (text === '/memory') {
-    inp.value='';
-    inp.value = 'What do you remember about me? Use the recall tool.';
-    send(); return;
-  }
-  if (text.startsWith('/cell ')) {
-    inp.value='';
-    const cellId = text.slice(6).trim();
-    const found = availableCells.find(c=>c.id===cellId);
-    if (found) {
-      currentCell = found.id;
-      lsSet('water_cell', currentCell);
-      convId = null; lsSet('water_conv_id', null); // new conv for new cell
-      updateModelDisplay();
-      addSys(`Switched to cell: ${found.name} (${found.id}) — ${found.purpose.slice(0,60)}`);
-    } else {
-      addSys(`Unknown cell: ${cellId}. Type /cells to see available.`);
-    }
-    return;
-  }
-  if (text === '/cells') {
-    inp.value='';
-    addSys('Available cells:');
-    availableCells.forEach(c => {
-      const mark = c.id === currentCell ? ' ★ (active)' : '';
-      addSys(`  ${c.id}: ${c.purpose.slice(0,60)}${mark}`);
-    });
-    addSys('Use /cell <id> to switch.');
-    return;
-  }
-
-  cmdHistory.unshift(text); histIdx=-1;
-  lsSet('water_history',cmdHistory.slice(0,50));
-  inp.value=''; inp.style.height='auto'; inp.disabled=true;
-
-  const block = document.createElement('div'); block.className='block';
-  const time = new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
-  block.innerHTML=`<span class="block-time">${time}</span>`;
-  const userDiv = document.createElement('div'); userDiv.className='user-msg'; userDiv.textContent='> '+text; block.appendChild(userDiv);
-  const cellDiv = document.createElement('div'); cellDiv.className='cell-msg streaming'; block.appendChild(cellDiv);
-  out.appendChild(block); scroll();
-
-  let fullText='', toolTimers={}, toolNames=[];
-  const logEntry = {user: text, tools: [], reply: ''};
-
-  try {
-    const url=`/stream?message=${encodeURIComponent(text)}${convId?'&conversation_id='+convId:''}${currentModel?'&model='+encodeURIComponent(currentModel):''}${currentCell?'&cell='+encodeURIComponent(currentCell):''}`;
-    const source = new EventSource(url);
-    source.onmessage = (e) => {
-      if(e.data==='[DONE]'){source.close();finish();return;}
-      const ev=JSON.parse(e.data);
-      if(ev.type==='conversation_id'){convId=ev.conversation_id;stConv.textContent=convId;lsSet('water_conv_id',convId);cellConvs[currentCell]=convId;lsSet('water_cell_convs',cellConvs);}
-      else if(ev.type==='token'){fullText+=ev.content;renderMarkdown(cellDiv,fullText);scroll();}
-      else if(ev.type==='action'){
-        const toolEl=document.createElement('div');toolEl.className='tool-line';
-        const toolId='tool-'+Math.random().toString(36).slice(2,8); toolEl.id=toolId;
-        const argsStr=Object.entries(ev.args||{}).map(([k,v])=>`${k}=${JSON.stringify(v).slice(0,30)}`).join(', ');
-        const label=`${ev.tool}(${argsStr})`;
-        toolEl.innerHTML=`<span class="spinner">${spin[0]}</span> ${label} <span class="elapsed">0.0s</span>`;
-        block.insertBefore(toolEl,cellDiv);
-        toolNames.push(label);
-        let frame=0; const start=performance.now();
-        toolTimers[toolId]=setInterval(()=>{frame=(frame+1)%spin.length;const el=document.getElementById(toolId);if(!el){clearInterval(toolTimers[toolId]);return;}el.querySelector('.spinner').textContent=spin[frame];el.querySelector('.elapsed').textContent=((performance.now()-start)/1000).toFixed(1)+'s';},80);
-        scroll();
-      }
-      else if(ev.type==='context'){updateCtx(ev);}
-      else if(ev.type==='done'){source.close();finish();}
-      else if(ev.type==='error'){source.close();fullText+='\nerror: '+ev.content;renderMarkdown(cellDiv,fullText);finish();}
-    };
-    source.onerror=()=>{source.close();if(!fullText)cellDiv.textContent='(connection error)';finish();};
-  }catch(e){cellDiv.textContent='error: '+e.message;finish();}
-
-  function finish(){
-    for(const[id,timer]of Object.entries(toolTimers)){clearInterval(timer);const el=document.getElementById(id);if(el){el.classList.add('tool-done');el.querySelector('.spinner').innerHTML='<span class="check">✓</span>';}}
-    cellDiv.classList.remove('streaming');
-    const actions=document.createElement('div');actions.className='block-actions';actions.innerHTML='<button onclick="copyBlock(this)">copy</button>';block.appendChild(actions);
-    out.appendChild(document.createElement('div'));
-    // Save to chatLog (per-cell)
-    logEntry.tools=toolNames; logEntry.reply=fullText;
-    chatLog.push(logEntry);
-    if(chatLog.length>100) chatLog=chatLog.slice(-100);
-    cellLogs[currentCell] = chatLog;
-    cellConvs[currentCell] = convId;
-    lsSet('water_cell_logs', cellLogs);
-    lsSet('water_cell_convs', cellConvs);
-    lsSet('water_chatlog',chatLog);
-    inp.disabled=false;inp.focus();scroll();
-  }
-}
-
-function renderMarkdown(el,text){
-  if(typeof marked==='undefined'){el.textContent=text;return;}
-  marked.setOptions({breaks:true,gfm:true,highlight:function(code,lang){if(typeof Prism!=='undefined'&&Prism.languages[lang])return Prism.highlight(code,Prism.languages[lang],lang);return code;}});
-  const html=marked.parse(text);
-  el.innerHTML=typeof DOMPurify!=='undefined'?DOMPurify.sanitize(html):html;
-  // Add copy buttons to code blocks
-  el.querySelectorAll('pre').forEach(pre=>{if(!pre.querySelector('.copy-btn')){const btn=document.createElement('button');btn.className='copy-btn';btn.textContent='copy';btn.onclick=()=>{navigator.clipboard.writeText((pre.querySelector('code')||pre).textContent);btn.textContent='copied!';setTimeout(()=>btn.textContent='copy',1500);};pre.style.position='relative';pre.appendChild(btn);}});
-  // Make /p/ paths clickable links
-  el.querySelectorAll('p,li,td').forEach(node=>{
-    if(node.querySelector('a,code,pre'))return;
-    node.innerHTML=node.innerHTML.replace(/\/p\/[\w\-\.\/]+/g, m=>`<a href="${m}" target="_blank" style="color:#3b78ff;text-decoration:underline;">${m}</a>`);
-  });
-  // Make URLs clickable
-  el.querySelectorAll('p,li,td').forEach(node=>{
-    if(node.querySelector('a'))return;
-    node.innerHTML=node.innerHTML.replace(/(https?:\/\/[^\s<]+)/g, m=>`<a href="${m}" target="_blank" rel="noopener" style="color:#3b78ff;text-decoration:underline;">${m}</a>`);
-  });
-}
-
-function addSys(text){const d=document.createElement('div');d.className='sys';d.textContent=text;out.appendChild(d);scroll();}
-function scroll(){out.scrollTop=out.scrollHeight;}
-function copyBlock(btn){const c=btn.closest('.block').querySelector('.cell-msg');navigator.clipboard.writeText(c?c.textContent:'');btn.textContent='copied!';setTimeout(()=>btn.textContent='copy',1500);}
-function toggleGuide(){const g=document.getElementById('guide');g.style.display=g.style.display==='block'?'none':'block';}
-</script>
+<!-- App logic -->
+<script src="/ui/app.js"></script>
 </body>
 </html>
